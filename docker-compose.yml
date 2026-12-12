@@ -1,0 +1,113 @@
+services:
+
+  nats-server:
+    image: nats:latest
+    ports:
+      - "8222:8222"
+    networks:
+      - app-microservices-nest
+
+  client-gateway:
+    build: ./client-gateway
+    ports:
+      - "${CLIENT_GATEWAY_PORT}:3000"
+    volumes:
+      - ./client-gateway/src:/usr/src/app/src
+    command: npm run start:dev
+    environment:
+      - PORT=${CLIENT_GATEWAY_PORT}
+      - NATS_SERVERS=nats://nats-server:4222
+      - TSC_WATCHFILE=DynamicPriorityPolling
+      - TSC_WATCHDIRECTORY=RecursiveDirectoryUsingDynamicPriorityPolling
+    depends_on:
+      - nats-server
+    networks:
+      - app-microservices-nest
+
+  products-ms:
+    build: ./microservices-products
+    volumes:
+      - ./microservices-products/src:/usr/src/app/src
+    command: npm run start:dev
+    environment:
+      # Poll mounted files: Windows changes may not emit Linux filesystem events.
+      TSC_WATCHFILE: DynamicPriorityPolling
+      TSC_WATCHDIRECTORY: RecursiveDirectoryUsingDynamicPriorityPolling
+      NATS_SERVERS: nats://nats-server:4222
+      DATABASE_URL: mysql://${PRODUCTS_DB_USER}:${PRODUCTS_DB_PASSWORD}@products-db:3306/${PRODUCTS_DB_NAME}
+    depends_on:
+      products-db:
+        condition: service_healthy
+      nats-server:
+        condition: service_started
+    networks:
+      - app-microservices-nest
+
+  orders-ms:
+    build: ./orders-microservices
+    volumes:
+      - ./orders-microservices/src:/usr/src/app/src
+    command: npm run start:dev
+    environment:
+      TSC_WATCHFILE: DynamicPriorityPolling
+      TSC_WATCHDIRECTORY: RecursiveDirectoryUsingDynamicPriorityPolling
+      NATS_SERVERS: nats://nats-server:4222
+      DATABASE_URL: mysql://${ORDERS_DB_USER}:${ORDERS_DB_PASSWORD}@orders-db:3306/${ORDERS_DB_NAME}
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      nats-server:
+        condition: service_started
+    networks:
+      - app-microservices-nest
+
+  orders-db:
+    image: mysql:8.0
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ORDERS_DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${ORDERS_DB_NAME}
+      MYSQL_USER: ${ORDERS_DB_USER}
+      MYSQL_PASSWORD: ${ORDERS_DB_PASSWORD}
+    ports:
+      - "3307:3306"
+    volumes:
+      - orders-ms-db:/var/lib/mysql
+    healthcheck:
+      test: [ "CMD-SHELL", "mysqladmin ping -h localhost -u${ORDERS_DB_USER} -p${ORDERS_DB_PASSWORD}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-microservices-nest
+
+  products-db:
+    image: mysql:8.0
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${PRODUCTS_DB_PASSWORD}
+      MYSQL_DATABASE: ${PRODUCTS_DB_NAME}
+      MYSQL_USER: ${PRODUCTS_DB_USER}
+      MYSQL_PASSWORD: ${PRODUCTS_DB_PASSWORD}
+    ports:
+      - "3308:3306"
+    volumes:
+      - products-ms-db:/var/lib/mysql
+    healthcheck:
+      test: [ "CMD-SHELL", "mysqladmin ping -h localhost -u${PRODUCTS_DB_USER} -p${PRODUCTS_DB_PASSWORD}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-microservices-nest
+
+networks:
+  app-microservices-nest:
+    external: true
+
+volumes:
+  products-ms-db:
+    external: true
+
+  orders-ms-db:
+    external: true

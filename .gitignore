@@ -1,0 +1,22 @@
+# Dependencies, builds and local runtime files
+node_modules/
+dist/
+build/
+coverage/
+logs/
+*.log
+.tmp/
+.temp/
+mysql_data/
+
+# Terraform local providers, state and plans
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+
+# Operating system files
+.DS_Store
+Thumbs.db

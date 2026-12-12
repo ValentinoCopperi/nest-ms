@@ -1,0 +1,8 @@
+dist/
+node_modules/
+.env
+mysql_data/
+*.sock
+.git/
+generated/prisma/
+src/generated/prisma/
