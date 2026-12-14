@@ -1,11 +1,32 @@
-import { Controller, ParseUUIDPipe } from '@nestjs/common';
-import { MessagePattern, Payload } from '@nestjs/microservices';
+import {
+  Controller,
+  HttpStatus,
+  ParseUUIDPipe,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
+import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
-import { UpdateOrderDto } from './dto/update-order.dto';
+import { OrderIdDto, UpdateOrderDto } from './dto/update-order.dto';
 import { FilterOrderDto } from './dto/filter-order.dto';
 
 @Controller()
+@UsePipes(
+  new ValidationPipe({
+    transform: true,
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    exceptionFactory: (errors) =>
+      new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message:
+          errors
+            .flatMap((error) => Object.values(error.constraints ?? {}))
+            .join('; ') || 'Invalid request payload',
+      }),
+  }),
+)
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
@@ -25,12 +46,12 @@ export class OrdersController {
   }
 
   @MessagePattern('updateOrder')
-  update(@Payload() updateOrderDto: UpdateOrderDto) {
-    // return this.ordersService.update(updateOrderDto.id, updateOrderDto);
+  update(@Payload() { id, ...changes }: UpdateOrderDto) {
+    return this.ordersService.update(id, changes);
   }
 
   @MessagePattern('removeOrder')
-  remove(@Payload() id: string) {
+  remove(@Payload() { id }: OrderIdDto) {
     return this.ordersService.remove(id);
   }
 }

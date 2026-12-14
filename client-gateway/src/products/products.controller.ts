@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -7,19 +6,40 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
-  NotFoundException,
   Param,
   Post,
   Put,
   Query,
 } from '@nestjs/common';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
-import { catchError, firstValueFrom, timeout } from 'rxjs';
-import { PaginationDto } from 'src/common/dtos/pagination.dto';
+import {
+  ApiBadRequestResponse,
+  ApiBody,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiGatewayTimeoutResponse,
+  ApiInternalServerErrorResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+} from '@nestjs/swagger';
+import { catchError, timeout } from 'rxjs';
+import { GatewayErrorDto } from 'src/common/dtos/gateway-error.dto';
+import { withRpcTimeout } from 'src/common/exceptions/with-rpc-timeout';
 import { NATS_SERVERS } from 'src/config/services';
 import { CreateProductDto } from './dto/create-product.dto';
+import { FilterProductsDto } from './dto/filter-products.dto';
+import {
+  ProductResponseDto,
+  ProductsHealthResponseDto,
+} from './dto/product-response.dto';
+import { ProductIdDto, UpdateProductDto } from './dto/update-product.dto';
 import { ValidateProductsDto } from './dto/validate-products.dto';
 
+@ApiTags('Products')
 @Controller('products')
 export class ProductsController {
   constructor(
@@ -27,6 +47,20 @@ export class ProductsController {
   ) {}
 
   @Post()
+  @ApiOperation({ summary: 'Crear un producto' })
+  @ApiCreatedResponse({ type: ProductResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Datos del producto inválidos.',
+    type: GatewayErrorDto,
+  })
+  @ApiConflictResponse({
+    description: 'El slug ya existe.',
+    type: GatewayErrorDto,
+  })
+  @ApiInternalServerErrorResponse({
+    description: 'Error de Products o tiempo de espera agotado.',
+    type: GatewayErrorDto,
+  })
   createProduct(@Body() createProductDto: CreateProductDto) {
     return this.productsClient.send('createProduct', createProductDto).pipe(
       timeout(5000),
@@ -37,16 +71,30 @@ export class ProductsController {
   }
 
   @Get('health')
-  productsHealth(){
+  @ApiOperation({
+    summary: 'Verificar que el gateway responde',
+    description: 'La respuesta se genera en el gateway.',
+  })
+  @ApiOkResponse({ type: ProductsHealthResponseDto })
+  productsHealth() {
     return {
-      status : 'ok',
-      timestap : new Date()
-    }
+      status: 'ok',
+      timestap: new Date(),
+    };
   }
 
   @Get()
-  getProducts(@Query() paginationDto: PaginationDto) {
-    return this.productsClient.send('findAllProducts', paginationDto).pipe(
+  @ApiOperation({
+    summary: 'Listar productos',
+    description: 'Devuelve una página ordenada por ID ascendente.',
+  })
+  @ApiOkResponse({ type: [ProductResponseDto] })
+  @ApiBadRequestResponse({
+    description: 'Paginación inválida.',
+    type: GatewayErrorDto,
+  })
+  getProducts(@Query() filters: FilterProductsDto) {
+    return this.productsClient.send('findAllProducts', filters).pipe(
       catchError((error) => {
         throw new RpcException(error);
       }),
@@ -55,6 +103,16 @@ export class ProductsController {
 
   @Post('validate')
   @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Validar una lista de productos',
+    description:
+      'Devuelve un producto activo por ID. Si falta alguno o está inactivo, se rechaza la solicitud completa.',
+  })
+  @ApiOkResponse({ type: [ProductResponseDto] })
+  @ApiBadRequestResponse({
+    description: 'IDs inválidos, productos inexistentes o inactivos.',
+    type: GatewayErrorDto,
+  })
   validateProducts(@Body() validateProductsDto: ValidateProductsDto) {
     return this.productsClient
       .send('validateProducts', validateProductsDto)
@@ -65,8 +123,21 @@ export class ProductsController {
       );
   }
 
-  @Get(':q')
-  async getProductById(@Param('q') q: string) {
+  @Get(':id')
+  @ApiOperation({ summary: 'Consultar un producto por ID o slug' })
+  @ApiParam({
+    name: 'id',
+    type: String,
+    description:
+      'ID o slug del producto. Un valor compuesto solo por dígitos se interpreta como ID.',
+    example: 'remera-nike',
+  })
+  @ApiOkResponse({ type: ProductResponseDto })
+  @ApiNotFoundResponse({
+    description: 'Producto inexistente.',
+    type: GatewayErrorDto,
+  })
+  async getProductById(@Param('id') q: string) {
     return this.productsClient.send('findOneProduct', { q }).pipe(
       catchError((error) => {
         throw new RpcException(error);
@@ -75,12 +146,61 @@ export class ProductsController {
   }
 
   @Put(':id')
-  updateProductById(@Param('id') id: string) {
-    return `Product ${id} updated`;
+  @ApiOperation({
+    summary: 'Actualizar un producto',
+    description:
+      'Actualiza el slug, nombre, descripción, precio o disponibilidad. Envía null en la descripción para quitarla.',
+  })
+  @ApiBody({
+    type: UpdateProductDto,
+    examples: {
+      price: { summary: 'Cambiar el precio', value: { price: 175 } },
+      deactivate: {
+        summary: 'Desactivar un producto',
+        value: { active: false },
+      },
+      slug: {
+        summary: 'Cambiar el slug',
+        value: { slug: 'remera-nike-negra' },
+      },
+    },
+  })
+  @ApiOkResponse({ type: ProductResponseDto })
+  @ApiBadRequestResponse({
+    description: 'ID o cambios inválidos.',
+    type: GatewayErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Producto inexistente.',
+    type: GatewayErrorDto,
+  })
+  @ApiConflictResponse({
+    description: 'El slug ya existe.',
+    type: GatewayErrorDto,
+  })
+  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  updateProductById(
+    @Param() { id }: ProductIdDto,
+    @Body() changes: UpdateProductDto,
+  ) {
+    return this.productsClient
+      .send('updateProduct', { ...changes, id })
+      .pipe(withRpcTimeout('Products'));
   }
 
   @Delete(':id')
-  deleteProductById(@Param('id') id: string) {
-    return `Product ${id} deleted`;
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Eliminar un producto' })
+  @ApiNoContentResponse({ description: 'Producto eliminado.' })
+  @ApiBadRequestResponse({ description: 'ID inválido.', type: GatewayErrorDto })
+  @ApiNotFoundResponse({
+    description: 'Producto inexistente.',
+    type: GatewayErrorDto,
+  })
+  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  deleteProductById(@Param() { id }: ProductIdDto) {
+    return this.productsClient
+      .send('removeProduct', { id })
+      .pipe(withRpcTimeout('Products'));
   }
 }

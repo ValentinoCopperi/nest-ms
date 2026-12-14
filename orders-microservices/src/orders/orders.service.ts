@@ -1,6 +1,7 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { firstValueFrom, timeout, TimeoutError } from 'rxjs';
+import { OrderStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NATS_SERVERS } from '../config/services';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -10,7 +11,21 @@ import { FilterOrderDto } from './dto/filter-order.dto';
 interface CatalogProduct {
   id: number;
   slug: string;
+  name?: string;
   price: number;
+}
+
+function orderResponse(
+  order: Prisma.OrderGetPayload<{ include: { orderItem: true } }>,
+) {
+  return {
+    ...order,
+    totalAmount: order.totalAmount.toNumber(),
+    orderItem: order.orderItem.map((item) => ({
+      ...item,
+      price: item.price.toNumber(),
+    })),
+  };
 }
 
 @Injectable()
@@ -24,84 +39,33 @@ export class OrdersService {
 
   async create(createOrderDto: CreateOrderDto) {
     try {
-      const productIds = [
-        ...new Set(createOrderDto.items.map((item) => item.productId)),
-      ];
-      const products = await firstValueFrom(
-        this.productsClient
-          .send<CatalogProduct[]>('validateProducts', { ids: productIds })
-          .pipe(timeout(5000)),
+      const { items, totalAmount, totalItems } = await this.priceItems(
+        createOrderDto.items,
       );
-      const productsById = new Map(
-        products.map((product) => [product.id, product]),
-      );
-      const items = createOrderDto.items.map((item) => {
-        const product = productsById.get(item.productId);
-        if (!product) {
-          throw new RpcException({
-            statusCode: HttpStatus.BAD_REQUEST,
-            message: `Product with ID: ${item.productId} not found`,
-          });
-        }
-        return {
-          productId: item.productId,
-          quantity: item.quantity,
-          price: product.price,
-        };
-      });
-
-      const totalAmount = items.reduce(
-        (total, item) => total + item.price * item.quantity,
-        0,
-      );
-      const totalItems = items.reduce(
-        (total, item) => total + item.quantity,
-        0,
-      );
-
-      return await this.prisma.order.create({
+      const order = await this.prisma.order.create({
         data: {
-          totalAmount: Number(totalAmount.toFixed(2)),
+          totalAmount,
           totalItems,
           orderItem: { createMany: { data: items } },
         },
         include: { orderItem: true },
       });
+      return orderResponse(order);
     } catch (error: unknown) {
-      if (error instanceof RpcException) {
-        throw error;
-      }
-      if (error instanceof TimeoutError) {
-        throw new RpcException({
-          statusCode: HttpStatus.GATEWAY_TIMEOUT,
-          message: 'Products microservice is not responding',
-        });
-      }
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'statusCode' in error &&
-        'message' in error
-      ) {
-        throw new RpcException(error);
-      }
-      this.logger.error(error);
-      throw new RpcException({
-        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-        message: 'Internal server error',
-      });
+      this.handleWriteError(error);
     }
   }
 
-  findAll(filterOrderDto: FilterOrderDto) {
+  async findAll(filterOrderDto: FilterOrderDto) {
     const { limit = 10, page = 1, status } = filterOrderDto;
-    return this.prisma.order.findMany({
+    const orders = await this.prisma.order.findMany({
       skip: (page - 1) * limit,
       take: limit,
       where: { status },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: { orderItem: true },
     });
+    return orders.map(orderResponse);
   }
 
   async findOne(id: string) {
@@ -110,15 +74,195 @@ export class OrdersService {
       include: { orderItem: true },
     });
     if (!order) {
-      throw new RpcException({
-        statusCode: HttpStatus.NOT_FOUND,
-        message: `Order with UUID: ${id} not found`,
-      });
+      throw this.orderNotFound(id);
     }
-    return order;
+    return orderResponse(order);
   }
 
-  update(id: string, updateOrderDto: UpdateOrderDto) {}
+  async update(id: string, { status, items }: Omit<UpdateOrderDto, 'id'>) {
+    if (status === undefined && items === undefined) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'Provide at least one of status or items',
+      });
+    }
 
-  remove(id: string) {}
+    try {
+      const priced =
+        items === undefined ? undefined : await this.priceItems(items);
+      const updated = await this.prisma.$transaction(
+        async (tx) => {
+          const order = await this.lockOrder(tx, id);
+          const isPaid = order.paid || order.status === OrderStatus.PAID;
+          if (
+            isPaid &&
+            (priced ||
+              status === OrderStatus.PENDING ||
+              status === OrderStatus.CANCELLED)
+          ) {
+            throw new RpcException({
+              statusCode: HttpStatus.CONFLICT,
+              message: 'Paid orders cannot be repriced, reopened or cancelled',
+            });
+          }
+          const markingPaid = status === OrderStatus.PAID;
+          if (
+            markingPaid &&
+            order.status !== OrderStatus.PENDING &&
+            order.status !== OrderStatus.PAID
+          ) {
+            throw new RpcException({
+              statusCode: HttpStatus.CONFLICT,
+              message: 'Only pending orders can be marked as paid',
+            });
+          }
+          if (priced)
+            await tx.orderItem.deleteMany({ where: { orderId: order.id } });
+
+          return tx.order.update({
+            where: { id: order.id },
+            data: {
+              status,
+              paid: markingPaid ? true : undefined,
+              paidAt: markingPaid ? (order.paidAt ?? new Date()) : undefined,
+              totalAmount: priced?.totalAmount,
+              totalItems: priced?.totalItems,
+              orderItem: priced
+                ? { createMany: { data: priced.items } }
+                : undefined,
+            },
+            include: { orderItem: true },
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+      );
+      return orderResponse(updated);
+    } catch (error: unknown) {
+      this.handleWriteError(error, id);
+    }
+  }
+
+  async remove(id: string) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const order = await this.lockOrder(tx, id);
+        if (order.paid || order.status === OrderStatus.PAID) {
+          throw new RpcException({
+            statusCode: HttpStatus.CONFLICT,
+            message: 'Paid orders cannot be deleted',
+          });
+        }
+        return tx.order.delete({
+          where: { id: order.id },
+          select: { id: true },
+        });
+      });
+    } catch (error: unknown) {
+      this.handleWriteError(error, id);
+    }
+  }
+
+  private async lockOrder(tx: Prisma.TransactionClient, id: string) {
+    const [row] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM \`Order\` WHERE id = ${id} FOR UPDATE
+    `;
+    if (!row) throw this.orderNotFound(id);
+
+    return tx.order.findUniqueOrThrow({
+      where: { id: row.id },
+      select: { id: true, status: true, paid: true, paidAt: true },
+    });
+  }
+
+  private async priceItems(orderItems: CreateOrderDto['items']) {
+    const totalItems = orderItems.reduce(
+      (total, item) => total + item.quantity,
+      0,
+    );
+    if (totalItems > 2147483647) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'Total item quantity exceeds 2147483647',
+      });
+    }
+
+    const productIds = [...new Set(orderItems.map((item) => item.productId))];
+    const products = await firstValueFrom(
+      this.productsClient
+        .send<CatalogProduct[]>('validateProducts', { ids: productIds })
+        .pipe(timeout(5000)),
+    );
+    const productsById = new Map(
+      products.map((product) => [product.id, product]),
+    );
+    const items = orderItems.map(({ productId, quantity }) => {
+      const product = productsById.get(productId);
+      if (!product) {
+        throw new RpcException({
+          statusCode: HttpStatus.BAD_REQUEST,
+          message: `Product with ID: ${productId} not found`,
+        });
+      }
+      return {
+        productId,
+        productSlug: product.slug,
+        productName: product.name ?? product.slug,
+        quantity,
+        price: new Prisma.Decimal(product.price),
+      };
+    });
+    const totalAmount = items.reduce(
+      (total, item) => total.plus(item.price.times(item.quantity)),
+      new Prisma.Decimal(0),
+    );
+    if (
+      !totalAmount.isFinite() ||
+      totalAmount.greaterThan('9999999999999.99')
+    ) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'Order total exceeds the supported range',
+      });
+    }
+    return { items, totalItems, totalAmount };
+  }
+
+  private orderNotFound(id: string) {
+    return new RpcException({
+      statusCode: HttpStatus.NOT_FOUND,
+      message: `Order with UUID: ${id} not found`,
+    });
+  }
+
+  private handleWriteError(error: unknown, id?: string): never {
+    if (error instanceof RpcException) {
+      throw error;
+    }
+    if (error instanceof TimeoutError) {
+      throw new RpcException({
+        statusCode: HttpStatus.GATEWAY_TIMEOUT,
+        message: 'Products microservice is not responding',
+      });
+    }
+    if (
+      id !== undefined &&
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      throw this.orderNotFound(id);
+    }
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'statusCode' in error &&
+      'message' in error
+    ) {
+      throw new RpcException(error);
+    }
+    this.logger.error(error);
+    throw new RpcException({
+      statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+      message: 'Internal server error',
+    });
+  }
 }

@@ -9,17 +9,29 @@ import {
 } from 'class-validator';
 import { ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 class OrderItemDto {
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 2147483647, example: 1 })
   @IsInt()
   @IsPositive()
   @Max(2147483647)
   productId: number;
 
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 2147483647, example: 2 })
   @IsInt()
   @IsPositive()
+  @Max(2147483647)
   quantity: number;
 
+  @ApiPropertyOptional({
+    minimum: 0,
+    exclusiveMinimum: true,
+    nullable: true,
+    deprecated: true,
+    description:
+      'Campo de compatibilidad. La orden usa el precio del catálogo.',
+  })
   @IsOptional()
   @IsNumber()
   @IsPositive()
@@ -27,6 +39,7 @@ class OrderItemDto {
 }
 
 export class CreateOrderDto {
+  @ApiProperty({ type: [OrderItemDto], minItems: 1 })
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })

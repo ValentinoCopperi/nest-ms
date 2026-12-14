@@ -1,6 +1,7 @@
 # Dependencies, builds and local runtime files
 node_modules/
 dist/
+*.tsbuildinfo
 build/
 coverage/
 logs/

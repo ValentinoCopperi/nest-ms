@@ -1,6 +1,13 @@
-import { PartialType } from '@nestjs/mapped-types';
+import { ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { IsEnum, ValidateIf } from 'class-validator';
 import { CreateOrderDto } from './create-order.dto';
+import { OrderStatus } from '../enum/order-status.enum';
 
-export class UpdateOrderDto extends PartialType(CreateOrderDto) {
-  id: number;
+export class UpdateOrderDto extends PartialType(CreateOrderDto, {
+  skipNullProperties: false,
+}) {
+  @ApiPropertyOptional({ enum: OrderStatus, enumName: 'OrderStatus' })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(OrderStatus)
+  status?: OrderStatus;
 }

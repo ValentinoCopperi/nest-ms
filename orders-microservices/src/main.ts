@@ -1,41 +1,25 @@
 import { NestFactory } from '@nestjs/core';
+import type { NatsConnection } from 'nats';
 import { AppModule } from './app.module';
-import {
-  MicroserviceOptions,
-  RpcException,
-  Transport,
-} from '@nestjs/microservices';
+import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { envs } from './config/envs';
-import { HttpStatus, ValidationPipe } from '@nestjs/common';
+import { HealthService } from './health/health.service';
 
 async function bootstrap() {
-  const app = await NestFactory.createMicroservice<MicroserviceOptions>(
-    AppModule,
-
-    {
-      transport: Transport.NATS,
-      options: {
-        servers: envs.natsServers,
-      },
+  const app = await NestFactory.create(AppModule);
+  const nats = app.connectMicroservice<MicroserviceOptions>({
+    transport: Transport.NATS,
+    options: {
+      servers: envs.natsServers,
+      waitOnFirstConnect: true,
+      maxReconnectAttempts: -1,
     },
-  );
-
-  app.useGlobalPipes(
-    new ValidationPipe({
-      transform: true,
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      exceptionFactory: (errors) =>
-        new RpcException({
-          statusCode: HttpStatus.BAD_REQUEST,
-          message:
-            errors
-              .flatMap((error) => Object.values(error.constraints ?? {}))
-              .join('; ') || 'Invalid request payload',
-        }),
-    }),
-  );
-
-  await app.listen();
+  });
+  app
+    .get(HealthService)
+    .setNatsProbe(() => nats.unwrap<NatsConnection>().flush());
+  app.enableShutdownHooks();
+  await app.listen(envs.healthPort, '0.0.0.0');
+  await app.startAllMicroservices();
 }
 bootstrap();

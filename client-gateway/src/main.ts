@@ -4,6 +4,7 @@ import { envs } from './config/envs';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { RpcCustomExeptionFilter } from './common/exceptions/rpc-exeption.filter';
 import { HttpCustomExceptionFilter } from './common/exceptions/http-exception.filter';
+import { setupSwagger } from './swagger';
 
 async function bootstrap() {
   const logger = new Logger('Main-Gateway');
@@ -25,6 +26,7 @@ async function bootstrap() {
     new HttpCustomExceptionFilter(),
   );
 
+  setupSwagger(app);
   await app.listen(envs.port);
 
   logger.log(`Gateway is running on port ${envs.port}`);

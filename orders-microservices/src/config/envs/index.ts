@@ -1,33 +1,34 @@
-    import 'dotenv/config'
-    import * as joi from 'joi'
+import 'dotenv/config';
+import * as joi from 'joi';
 
+interface EnvVars {
+  DATABASE_URL: string;
 
-    interface EnvVars {
-        DATABASE_URL : string;
+  NATS_SERVERS: string[];
+  HEALTH_PORT: number;
+}
 
-        NATS_SERVERS: string[];
-    }
+const envsSchema = joi
+  .object({
+    DATABASE_URL: joi.string().required(),
+    NATS_SERVERS: joi.array().items(joi.string()).required(),
+    HEALTH_PORT: joi.number().port().min(1).default(3002),
+  })
+  .unknown(true);
 
+const { error, value } = envsSchema.validate({
+  ...process.env,
+  NATS_SERVERS: process.env.NATS_SERVERS!.split(','),
+});
 
-    const envsSchema = joi.object({
-        DATABASE_URL: joi.string().required(),
-        NATS_SERVERS: joi.array().items(joi.string()).required(),
-    })
-        .unknown(true)
+if (error) {
+  throw new Error(`Config validation error: ${error.message}`);
+}
 
-    const { error, value } = envsSchema.validate({
-        ...process.env,
-        NATS_SERVERS: process.env.NATS_SERVERS!.split(',')
-    })
+const envVars: EnvVars = value;
 
-    if (error) {
-        throw new Error(`Config validation error: ${error.message}`);
-    }
-
-    const envVars: EnvVars = value;
-
-
-    export const envs = {
-        SdatabaseUrl : envVars.DATABASE_URL,
-        natsServers: envVars.NATS_SERVERS,
-    }
+export const envs = {
+  SdatabaseUrl: envVars.DATABASE_URL,
+  natsServers: envVars.NATS_SERVERS,
+  healthPort: envVars.HEALTH_PORT,
+};

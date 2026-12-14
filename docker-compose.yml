@@ -1,3 +1,17 @@
+x-microservice-healthcheck: &microservice-healthcheck
+  test:
+    - CMD
+    - node
+    - -e
+    - >-
+      fetch('http://127.0.0.1:' + process.env.HEALTH_PORT + '/health/ready',
+      { signal: AbortSignal.timeout(3000) })
+      .then(response => process.exit(response.ok ? 0 : 1), () => process.exit(1))
+  interval: 10s
+  timeout: 4s
+  retries: 3
+  start_period: 25s
+
 services:
 
   nats-server:
@@ -34,7 +48,9 @@ services:
       TSC_WATCHFILE: DynamicPriorityPolling
       TSC_WATCHDIRECTORY: RecursiveDirectoryUsingDynamicPriorityPolling
       NATS_SERVERS: nats://nats-server:4222
+      HEALTH_PORT: 3001
       DATABASE_URL: mysql://${PRODUCTS_DB_USER}:${PRODUCTS_DB_PASSWORD}@products-db:3306/${PRODUCTS_DB_NAME}
+    healthcheck: *microservice-healthcheck
     depends_on:
       products-db:
         condition: service_healthy
@@ -52,7 +68,9 @@ services:
       TSC_WATCHFILE: DynamicPriorityPolling
       TSC_WATCHDIRECTORY: RecursiveDirectoryUsingDynamicPriorityPolling
       NATS_SERVERS: nats://nats-server:4222
+      HEALTH_PORT: 3002
       DATABASE_URL: mysql://${ORDERS_DB_USER}:${ORDERS_DB_PASSWORD}@orders-db:3306/${ORDERS_DB_NAME}
+    healthcheck: *microservice-healthcheck
     depends_on:
       orders-db:
         condition: service_healthy

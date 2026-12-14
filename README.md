@@ -7,20 +7,24 @@ Cada microservicio utiliza su propia base MySQL mediante Prisma.
 | --- | --- |
 | Crear producto | `POST /api/products` |
 | Listar productos | `GET /api/products?page=1&limit=10` |
-| Consultar producto por ID o slug | `GET /api/products/:q` |
+| Consultar producto por ID o slug | `GET /api/products/:id` |
 | Validar productos | `POST /api/products/validate` |
+| Actualizar producto | `PUT /api/products/:id` |
+| Eliminar producto | `DELETE /api/products/:id` |
 | Crear orden | `POST /api/orders` |
 | Listar órdenes | `GET /api/orders?page=1&limit=10&status=PENDING` |
 | Consultar orden | `GET /api/orders/:uuid` |
+| Actualizar orden | `PUT /api/orders/:uuid` |
+| Eliminar orden | `DELETE /api/orders/:uuid` |
 
 Los listados devuelven arreglos. `page` y `limit` deben ser enteros positivos.
-El filtro `status` es opcional y acepta `PENDING`, `DELIVERED` o `CANCELLED`.
+El filtro `status` es opcional y acepta `PENDING`, `DELIVERED`, `CANCELLED` o `PAID`.
 Las órdenes incluyen sus ítems en `orderItem`.
 
 Para crear un producto:
 
 ```json
-{ "slug": "remera-nike", "price": 150 }
+{ "slug": "remera-nike", "name": "Remera Nike", "description": "Remera de algodón.", "price": 150.25 }
 ```
 
 Un slug duplicado devuelve `409`. Para validar productos, usa los IDs devueltos
@@ -31,7 +35,11 @@ por la creación o el listado:
 ```
 
 La validación devuelve una sola entrada por producto y rechaza la solicitud con
-`400` si falta alguno. También se utiliza internamente al crear órdenes.
+`400` si alguno falta o está desactivado. También se utiliza internamente al crear órdenes.
+Los productos se crean activos por defecto y se pueden filtrar con `?active=true`
+o `?active=false`. Si se omite el nombre, la API usa el slug como nombre visible.
+El precio acepta hasta dos decimales y el JSON conserva el tipo numérico. MySQL
+guarda los importes como `DECIMAL(15, 2)` y Orders calcula los totales con aritmética decimal.
 
 Para crear una orden:
 
@@ -45,11 +53,39 @@ Para crear una orden:
 ```
 
 La orden usa los precios actuales del catálogo, calcula `totalAmount` y
-`totalItems` y guarda la orden y sus ítems juntos. El campo `price` de cada ítem
+`totalItems` y guarda la orden y sus ítems juntos. Cada ítem nuevo conserva el
+nombre, el slug y el precio del producto. Los ítems anteriores tienen `null`
+en los campos de nombre y slug. El campo `price` de cada ítem
 es opcional para compatibilidad con solicitudes anteriores: si se envía, se
 valida su formato, pero el precio guardado siempre se toma del catálogo.
 Si un producto no existe, no se crea la orden. Si productos no responde dentro
 de cinco segundos, órdenes devuelve `504`.
+
+Los `PUT` aceptan cambios parciales y devuelven el recurso actualizado con
+`200`. Products acepta `slug`, `name`, `description`, `price` y `active`.
+Envía `description: null` para limpiar la descripción. Para órdenes,
+se puede enviar `status`, `items` o ambos. Enviar `items` reemplaza todos los
+ítems y recalcula los totales con los precios actuales del catálogo. Cambiar
+solo el estado conserva los ítems y totales. Un cuerpo vacío devuelve `400`
+y un recurso inexistente devuelve `404`.
+
+Pasar una orden pendiente a `PAID` fija `paid` y registra `paidAt`. Repetir la
+solicitud conserva la fecha original. Modificar ítems, reabrir, cancelar o
+borrar una orden pagada devuelve `409`.
+
+Los `DELETE` devuelven `204` al completar la operación y `404` para un recurso
+inexistente. Al eliminar una orden también se eliminan sus ítems. Al eliminar
+un producto, los ítems de órdenes existentes conservan el ID y el precio
+guardados.
+
+## Swagger del gateway
+
+Con el gateway levantado, abre [Swagger UI](http://localhost:3000/api/docs).
+Desde «Try it out» puedes ejecutar las operaciones de Products y Orders.
+El contrato OpenAPI también está disponible en
+[JSON](http://localhost:3000/api/docs-json) y
+[YAML](http://localhost:3000/api/docs-yaml). Si cambias `CLIENT_GATEWAY_PORT`,
+usa ese puerto en los enlaces.
 
 ## Desarrollo
 
@@ -61,13 +97,17 @@ docker compose --env-file .env.dev exec products-ms npm run prisma:migrate:deplo
 docker compose --env-file .env.dev exec orders-ms npm run prisma:migrate:deploy
 ```
 
+Si tus bases locales ya se administran con `db push`, sincronízalas desde los
+contenedores reconstruidos con `npx prisma db push` en `products-ms` y
+`orders-ms`. Ese comando no registra las migraciones en el historial de Prisma.
+
 La red `app-microservices-nest` y los volúmenes `products-ms-db` y `orders-ms-db`
 son externos en el Compose existente y deben existir antes de levantarlo.
 El gateway utiliza el puerto `CLIENT_GATEWAY_PORT` del archivo de entorno.
 
 Los tres servicios montan `src` y usan polling de TypeScript para detectar cambios
 desde Windows. Los cambios de código recargan la aplicación automáticamente;
-los cambios de dependencias o Dockerfile requieren reconstruir la imagen.
+los cambios del esquema Prisma, dependencias o Dockerfile requieren reconstruir la imagen.
 
 El historial de órdenes incluye `20261129040000_add_order_items`. Si una base
 existente ya recibió ese cambio fuera del historial, comprueba primero que el
@@ -80,4 +120,24 @@ Para ejecutar las pruebas de regresión, desde cada microservicio:
 ```bash
 npm run build
 npm test -- --runInBand
+```
+
+## Sondas internas de Orders y Products
+
+| Sonda | Qué comprueba |
+| --- | --- |
+| `GET /health/live` | Devuelve `200` mientras el proceso HTTP pueda responder. |
+| `GET /health/ready` | Devuelve `200` si el servicio puede comunicarse con NATS y su MySQL. Devuelve `503` si falla alguno. |
+| `GET /health/dependencies` | Muestra qué dependencia está `up` o `down`. En Orders también verifica que Products pueda responder por NATS y consultar su base. Si falla una comprobación, devuelve `503`. |
+
+Docker Compose usa `/health/ready`. Una caída de Products aparece en el
+diagnóstico de Orders, que sigue listo para leer las órdenes ya guardadas
+mientras su MySQL y NATS estén disponibles.
+
+Los puertos HTTP internos son `3001` en Products y `3002` en Orders. Podés
+consultar las sondas desde los contenedores:
+
+```bash
+docker compose --env-file .env.dev exec -T products-ms node -e 'fetch("http://127.0.0.1:3001/health/ready").then(async r => console.log(r.status, await r.json()))'
+docker compose --env-file .env.dev exec -T orders-ms node -e 'fetch("http://127.0.0.1:3002/health/dependencies").then(async r => console.log(r.status, await r.json()))'
 ```

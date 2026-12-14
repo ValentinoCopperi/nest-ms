@@ -1,12 +1,15 @@
-import { PartialType } from '@nestjs/mapped-types';
+import { IntersectionType, PartialType } from '@nestjs/mapped-types';
+import { IsInt, Max, Min } from 'class-validator';
 import { CreateProductDto } from './create-product.dto';
-import { IsNumber, IsPositive } from 'class-validator';
 
-export class UpdateProductDto extends PartialType(CreateProductDto) {
-
-  @IsNumber()
-  @IsPositive()
+export class ProductIdDto {
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
   id: number;
-
-  
 }
+
+export class UpdateProductDto extends IntersectionType(
+  ProductIdDto,
+  PartialType(CreateProductDto, { skipNullProperties: false }),
+) {}

@@ -1,43 +1,48 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
-import { PaginationDto } from '../common/dtos/pagination.dto';
+import { FilterProductsDto } from './dto/filter-products.dto';
 import { RpcException } from '@nestjs/microservices';
-import { Prisma } from '../generated/prisma/client';
+import { Prisma, type Product } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+
+function productResponse(product: Product) {
+  return {
+    ...product,
+    name: product.name ?? product.slug,
+    price: product.price.toNumber(),
+  };
+}
 
 @Injectable()
 export class ProductsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(createProductDto: CreateProductDto) {
-    const { slug, price } = createProductDto;
-
+  async create({ slug, name, description, price, active }: CreateProductDto) {
     try {
-      return await this.prisma.product.create({ data: { slug, price } });
+      const product = await this.prisma.product.create({
+        data: {
+          slug,
+          name: name?.trim() ?? slug,
+          description,
+          price: this.decimalPrice(price),
+          active,
+        },
+      });
+      return productResponse(product);
     } catch (error: unknown) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw new RpcException({
-          statusCode: HttpStatus.CONFLICT,
-          message: `Product with slug ${slug} already exists`,
-        });
-      }
-
-      throw error;
+      this.handleWriteError(error, { slug });
     }
   }
 
-  findAll(paginationDto: PaginationDto) {
-    const { limit = 10, page = 1 } = paginationDto;
-
-    return this.prisma.product.findMany({
+  async findAll({ limit = 10, page = 1, active }: FilterProductsDto) {
+    const products = await this.prisma.product.findMany({
       skip: (page - 1) * limit,
       take: limit,
+      where: { active },
       orderBy: { id: 'asc' },
     });
+    return products.map(productResponse);
   }
 
   async findOne(q: string) {
@@ -57,17 +62,47 @@ export class ProductsService {
       });
     }
 
-    return product;
+    return productResponse(product);
   }
 
-  update(id: number, updateProductDto: UpdateProductDto) {
-    const { id: __, ...data } = updateProductDto;
+  async update(
+    id: number,
+    { slug, name, description, price, active }: Omit<UpdateProductDto, 'id'>,
+  ) {
+    const data = {
+      slug,
+      name: name?.trim(),
+      description,
+      price: price === undefined ? undefined : this.decimalPrice(price),
+      active,
+    };
+    if (Object.values(data).every((value) => value === undefined)) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'Provide at least one product field to update',
+      });
+    }
 
-    return `This action updates a #${id} product`;
+    try {
+      const product = await this.prisma.product.update({
+        where: { id },
+        data,
+      });
+      return productResponse(product);
+    } catch (error: unknown) {
+      this.handleWriteError(error, { id, slug });
+    }
   }
 
-  remove(id: number) {
-    return `This action removes a #${id} product`;
+  async remove(id: number) {
+    try {
+      return await this.prisma.product.delete({
+        where: { id },
+        select: { id: true },
+      });
+    } catch (error: unknown) {
+      this.handleWriteError(error, { id });
+    }
   }
 
   async validateProducts(ids: number[]) {
@@ -86,6 +121,47 @@ export class ProductsService {
       });
     }
 
-    return productsFound;
+    const inactiveIds = productsFound
+      .filter(({ active }) => !active)
+      .map(({ id }) => id);
+    if (inactiveIds.length > 0) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: `Products not active: ${inactiveIds.join(', ')}`,
+      });
+    }
+    return productsFound.map(productResponse);
+  }
+
+  private decimalPrice(price: number) {
+    const decimal = new Prisma.Decimal(price);
+    if (decimal.decimalPlaces() > 2) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'Price must have at most two decimal places',
+      });
+    }
+    return decimal;
+  }
+
+  private handleWriteError(
+    error: unknown,
+    { id, slug }: { id?: number; slug?: string },
+  ): never {
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      if (error.code === 'P2002' && slug !== undefined) {
+        throw new RpcException({
+          statusCode: HttpStatus.CONFLICT,
+          message: `Product with slug ${slug} already exists`,
+        });
+      }
+      if (error.code === 'P2025' && id !== undefined) {
+        throw new RpcException({
+          statusCode: HttpStatus.NOT_FOUND,
+          message: `Product with ID: ${id} not found`,
+        });
+      }
+    }
+    throw error;
   }
 }
