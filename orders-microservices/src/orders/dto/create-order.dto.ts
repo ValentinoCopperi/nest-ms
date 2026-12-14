@@ -5,6 +5,8 @@ import {
   IsNumber,
   IsOptional,
   IsPositive,
+  IsUUID,
+  ValidateIf,
   Max,
 } from 'class-validator';
 import { ValidateNested } from 'class-validator';
@@ -28,6 +30,10 @@ class OrderItemDto {
 }
 
 export class CreateOrderDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsUUID('4')
+  customerId?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })

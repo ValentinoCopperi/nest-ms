@@ -25,6 +25,9 @@ class OrderItemResponseDto {
 }
 
 export class OrderResponseDto {
+  @ApiProperty({ type: 'string', format: 'uuid', nullable: true })
+  customerId: string | null;
+
   @ApiProperty({ type: 'string', format: 'uuid' })
   id: string;
 

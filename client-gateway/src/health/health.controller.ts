@@ -50,7 +50,9 @@ export class HealthController {
 
   @Get('dependencies')
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Consultar el diagnóstico de Orders y Products' })
+  @ApiOperation({
+    summary: 'Consultar el diagnóstico de Orders, Products y Customers',
+  })
   @ApiOkResponse({ type: DependenciesResponseDto })
   @ApiServiceUnavailableResponse({
     description: 'Al menos una comprobación de Orders o Products falló.',

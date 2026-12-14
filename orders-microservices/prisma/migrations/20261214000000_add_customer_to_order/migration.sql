@@ -1,0 +1,1 @@
+ALTER TABLE `Order` ADD COLUMN `customerId` CHAR(36) NULL;

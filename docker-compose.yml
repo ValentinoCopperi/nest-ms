@@ -33,6 +33,7 @@ services:
       - NATS_SERVERS=nats://nats-server:4222
       - ORDERS_HEALTH_URL=http://orders-ms:3002
       - PRODUCTS_HEALTH_URL=http://products-ms:3001
+      - CUSTOMERS_HEALTH_URL=http://customers-ms:3003
       - TSC_WATCHFILE=DynamicPriorityPolling
       - TSC_WATCHDIRECTORY=RecursiveDirectoryUsingDynamicPriorityPolling
     depends_on:
@@ -78,6 +79,51 @@ services:
         condition: service_healthy
       nats-server:
         condition: service_started
+    networks:
+      - app-microservices-nest
+
+  customers-ms:
+    build: ./customers-microservice
+    environment:
+      NATS_SERVERS: nats://nats-server:4222
+      HEALTH_PORT: 3003
+      MYSQL_ADDR: customers-db:3306
+      MYSQL_DATABASE: customers
+      MYSQL_USER: customers
+      MYSQL_PASSWORD: ${CUSTOMERS_DB_PASSWORD:-customers-local}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3003/health/ready"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      customers-db:
+        condition: service_healthy
+      nats-server:
+        condition: service_started
+    networks:
+      - app-microservices-nest
+
+  customers-db:
+    image: mysql:8.0.44
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: customers
+      MYSQL_USER: customers
+      MYSQL_PASSWORD: ${CUSTOMERS_DB_PASSWORD:-customers-local}
+    volumes:
+      - customers-ms-db:/var/lib/mysql
+      - ./customers-microservice/migrations/001_create_customers.sql:/docker-entrypoint-initdb.d/001_create_customers.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1
+          -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -e 'SELECT 1'
+      interval: 5s
+      timeout: 5s
+      retries: 15
     networks:
       - app-microservices-nest
 
@@ -131,3 +177,5 @@ volumes:
 
   orders-ms-db:
     external: true
+
+  customers-ms-db:

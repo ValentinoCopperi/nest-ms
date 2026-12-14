@@ -8,6 +8,7 @@ import {
 import { headers } from 'nats';
 import {
   firstValueFrom,
+  Observable,
   retry,
   throwError,
   throwIfEmpty,
@@ -49,23 +50,28 @@ export class OrdersService {
 
   constructor(
     private readonly prisma: PrismaService,
-    @Inject(NATS_SERVERS) private readonly productsClient: ClientProxy,
+    @Inject(NATS_SERVERS) private readonly nats: ClientProxy,
   ) {}
 
   async create(createOrderDto: CreateOrderDto, requestId?: string) {
     const startedAt = performance.now();
-    let stage = 'priceItems';
+    const { customerId } = createOrderDto;
+    let stage = customerId === undefined ? 'priceItems' : 'validateOrder';
     let orderId: string | undefined;
     try {
-      const { items, totalAmount, totalItems } = await this.priceItems(
-        createOrderDto.items,
-        requestId,
-      );
+      const [{ items, totalAmount, totalItems }, validatedCustomerId] =
+        await Promise.all([
+          this.priceItems(createOrderDto.items, requestId),
+          customerId === undefined
+            ? undefined
+            : this.validateCustomer(customerId, requestId),
+        ]);
       stage = 'persistOrder';
       const order = await this.prisma.order.create({
         data: {
           totalAmount,
           totalItems,
+          customerId: validatedCustomerId,
           orderItem: { createMany: { data: items } },
         },
         include: { orderItem: true },
@@ -224,30 +230,11 @@ export class OrdersService {
     }
 
     const productIds = [...new Set(orderItems.map((item) => item.productId))];
-    const payload = { ids: productIds };
-    let message: typeof payload | NatsRecord = payload;
-    if (requestId) {
-      const messageHeaders = headers();
-      messageHeaders.set('x-request-id', requestId);
-      message = new NatsRecordBuilder(payload)
-        .setHeaders(messageHeaders)
-        .build();
-    }
-
-    const products = await firstValueFrom(
-      this.productsClient
-        .send<CatalogProduct[]>('validateProducts', message)
-        .pipe(
-          timeout({ first: 2000 }),
-          throwIfEmpty(),
-          retry({
-            count: 1,
-            delay: (error: unknown) =>
-              error instanceof TimeoutError || isNatsUnavailable(error)
-                ? timer(200)
-                : throwError(() => error),
-          }),
-        ),
+    const products = await this.readDependency(
+      this.nats.send<CatalogProduct[]>(
+        'validateProducts',
+        this.requestPayload({ ids: productIds }, requestId),
+      ),
     );
     const productsById = new Map(
       products.map((product) => [product.id, product]),
@@ -282,6 +269,83 @@ export class OrdersService {
       });
     }
     return { items, totalItems, totalAmount };
+  }
+
+  private async validateCustomer(customerId: string, requestId?: string) {
+    const id = customerId.toLowerCase();
+    let customer: { id: string; active: boolean };
+    try {
+      customer = await this.readDependency(
+        this.nats.send<{ id: string; active: boolean }>(
+          'customers.validate.v1',
+          this.requestPayload({ customerId: id }, requestId),
+        ),
+      );
+    } catch (error: unknown) {
+      if (error instanceof TimeoutError) {
+        throw new RpcException({
+          statusCode: HttpStatus.GATEWAY_TIMEOUT,
+          message: 'Customers microservice is not responding',
+        });
+      }
+      if (isNatsUnavailable(error)) {
+        throw new RpcException({
+          statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+          message: 'Customers microservice is unavailable',
+        });
+      }
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'statusCode' in error &&
+        error.statusCode === HttpStatus.NOT_FOUND
+      ) {
+        throw new RpcException({
+          statusCode: HttpStatus.BAD_REQUEST,
+          message: 'Customer not found',
+        });
+      }
+      throw error;
+    }
+    if (customer?.id !== id || typeof customer.active !== 'boolean') {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_GATEWAY,
+        message: 'Invalid response from Customers microservice',
+      });
+    }
+    if (!customer.active) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'Customer is inactive',
+      });
+    }
+    return id;
+  }
+
+  private requestPayload<T extends object>(
+    payload: T,
+    requestId?: string,
+  ): T | NatsRecord {
+    if (!requestId) return payload;
+    const messageHeaders = headers();
+    messageHeaders.set('x-request-id', requestId);
+    return new NatsRecordBuilder(payload).setHeaders(messageHeaders).build();
+  }
+
+  private readDependency<T>(request: Observable<T>) {
+    return firstValueFrom(
+      request.pipe(
+        timeout({ first: 2000 }),
+        throwIfEmpty(),
+        retry({
+          count: 1,
+          delay: (error: unknown) =>
+            error instanceof TimeoutError || isNatsUnavailable(error)
+              ? timer(200)
+              : throwError(() => error),
+        }),
+      ),
+    );
   }
 
   private orderNotFound(id: string) {

@@ -8,6 +8,7 @@ import { defer, of, throwError } from 'rxjs';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { RpcCustomExeptionFilter } from '../src/common/exceptions/rpc-exeption.filter';
+import { CustomersController } from '../src/customers/customers.controller';
 import { NATS_SERVERS } from '../src/config/services';
 import { HealthController } from '../src/health/health.controller';
 import { HEALTH_ENDPOINTS, HealthService } from '../src/health/health.service';
@@ -24,11 +25,17 @@ describe('Gateway OpenAPI', () => {
   const endpoints = {
     orders: 'http://orders-ms:3002',
     products: 'http://products-ms:3001',
+    customers: 'http://customers-ms:3003',
   };
 
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({
-      controllers: [OrdersController, ProductsController, HealthController],
+      controllers: [
+        OrdersController,
+        ProductsController,
+        CustomersController,
+        HealthController,
+      ],
       providers: [
         HealthService,
         { provide: HEALTH_ENDPOINTS, useValue: endpoints },
@@ -84,6 +91,9 @@ describe('Gateway OpenAPI', () => {
       ]),
     );
     expect(operations).toEqual({
+      '/api/customers': ['post'],
+      '/api/customers/{id}': ['get', 'patch'],
+      '/api/customers/{id}/status': ['patch'],
       '/api/health/dependencies': ['get'],
       '/api/health/live': ['get'],
       '/api/health/ready': ['get'],
@@ -167,6 +177,14 @@ describe('Gateway OpenAPI', () => {
             ),
           );
         }
+        if (String(url) === `${endpoints.customers}/health/dependencies`) {
+          return Promise.resolve(
+            Response.json({
+              status: 'ok',
+              details: { nats: { status: 'up' }, mysql: { status: 'up' } },
+            }),
+          );
+        }
         expect(String(url)).toBe(`${endpoints.products}/health/dependencies`);
         return Promise.resolve(
           Response.json(
@@ -195,8 +213,9 @@ describe('Gateway OpenAPI', () => {
           checks: { nats: 'up', mysql: 'up', products: 'down' },
         },
         products: { status: 'down', checks: { nats: 'up', mysql: 'down' } },
+        customers: { status: 'up', checks: { nats: 'up', mysql: 'up' } },
       });
-    expect(fetchProbe).toHaveBeenCalledTimes(2);
+    expect(fetchProbe).toHaveBeenCalledTimes(3);
 
     await request(server)
       .get('/api/health/ready')

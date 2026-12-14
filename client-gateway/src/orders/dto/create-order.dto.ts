@@ -5,6 +5,8 @@ import {
   IsNumber,
   IsOptional,
   IsPositive,
+  IsUUID,
+  ValidateIf,
   Max,
 } from 'class-validator';
 import { ValidateNested } from 'class-validator';
@@ -39,6 +41,11 @@ class OrderItemDto {
 }
 
 export class CreateOrderDto {
+  @ApiPropertyOptional({ type: 'string', format: 'uuid' })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsUUID('4')
+  customerId?: string;
+
   @ApiProperty({ type: [OrderItemDto], minItems: 1 })
   @IsArray()
   @ArrayMinSize(1)

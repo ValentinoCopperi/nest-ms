@@ -14,6 +14,7 @@ export const HEALTH_ENDPOINTS = Symbol('HEALTH_ENDPOINTS');
 interface HealthEndpoints {
   orders: string;
   products: string;
+  customers: string;
 }
 
 const NATS_TIMEOUT_MS = 1000;
@@ -41,16 +42,21 @@ export class HealthService {
   }
 
   async dependencies(): Promise<DependenciesResponseDto> {
-    const [orders, products] = await Promise.all([
+    const [orders, products, customers] = await Promise.all([
       this.checkService(this.endpoints.orders, ['nats', 'mysql', 'products']),
       this.checkService(this.endpoints.products, ['nats', 'mysql']),
+      this.checkService(this.endpoints.customers, ['nats', 'mysql']),
     ]);
 
     return {
-      status:
-        orders.status === 'up' && products.status === 'up' ? 'ok' : 'error',
+      status: [orders, products, customers].every(
+        ({ status }) => status === 'up',
+      )
+        ? 'ok'
+        : 'error',
       orders,
       products,
+      customers,
     };
   }
 

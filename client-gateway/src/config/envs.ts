@@ -13,6 +13,7 @@ interface EnvVars {
   NATS_SERVERS: string[];
   ORDERS_HEALTH_URL: string;
   PRODUCTS_HEALTH_URL: string;
+  CUSTOMERS_HEALTH_URL: string;
 }
 
 const envsSchema = joi
@@ -27,6 +28,10 @@ const envsSchema = joi
       .string()
       .uri({ scheme: ['http', 'https'] })
       .default('http://127.0.0.1:3002'),
+    CUSTOMERS_HEALTH_URL: joi
+      .string()
+      .uri({ scheme: ['http', 'https'] })
+      .default('http://127.0.0.1:3003'),
     PRODUCTS_HEALTH_URL: joi
       .string()
       .uri({ scheme: ['http', 'https'] })
@@ -58,5 +63,6 @@ export const envs = {
   healthEndpoints: {
     orders: envVars.ORDERS_HEALTH_URL,
     products: envVars.PRODUCTS_HEALTH_URL,
+    customers: envVars.CUSTOMERS_HEALTH_URL,
   },
 };

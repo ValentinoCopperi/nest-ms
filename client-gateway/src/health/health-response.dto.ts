@@ -29,4 +29,7 @@ export class DependenciesResponseDto extends HealthStatusDto {
 
   @ApiProperty({ type: ServiceHealthDto })
   products: ServiceHealthDto;
+
+  @ApiProperty({ type: ServiceHealthDto })
+  customers: ServiceHealthDto;
 }

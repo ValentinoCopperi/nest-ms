@@ -1,4 +1,4 @@
-import { IntersectionType, PartialType } from '@nestjs/mapped-types';
+import { IntersectionType, OmitType, PartialType } from '@nestjs/mapped-types';
 import { IsEnum, IsUUID, ValidateIf } from 'class-validator';
 import { OrderStatus } from '../../generated/prisma/enums';
 import { CreateOrderDto } from './create-order.dto';
@@ -10,7 +10,9 @@ export class OrderIdDto {
 
 export class UpdateOrderDto extends IntersectionType(
   OrderIdDto,
-  PartialType(CreateOrderDto, { skipNullProperties: false }),
+  PartialType(OmitType(CreateOrderDto, ['customerId']), {
+    skipNullProperties: false,
+  }),
 ) {
   @ValidateIf((_, value) => value !== undefined)
   @IsEnum(OrderStatus)

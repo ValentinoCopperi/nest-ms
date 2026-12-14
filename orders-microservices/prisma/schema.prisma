@@ -19,6 +19,7 @@ model Order {
   id          String  @id @default(uuid())
   totalAmount Decimal @db.Decimal(15, 2)
   totalItems  Int
+  customerId  String? @db.Char(36)
 
   status OrderStatus @default(PENDING)
   paid   Boolean     @default(false)
