@@ -1,9 +1,18 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
-import { firstValueFrom, timeout, TimeoutError } from 'rxjs';
+import {
+  firstValueFrom,
+  retry,
+  throwError,
+  throwIfEmpty,
+  timeout,
+  TimeoutError,
+  timer,
+} from 'rxjs';
 import { OrderStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NATS_SERVERS } from '../config/services';
+import { isNatsUnavailable } from '../nats/is-nats-unavailable';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { FilterOrderDto } from './dto/filter-order.dto';
@@ -190,7 +199,17 @@ export class OrdersService {
     const products = await firstValueFrom(
       this.productsClient
         .send<CatalogProduct[]>('validateProducts', { ids: productIds })
-        .pipe(timeout(5000)),
+        .pipe(
+          timeout({ first: 2000 }),
+          throwIfEmpty(),
+          retry({
+            count: 1,
+            delay: (error: unknown) =>
+              error instanceof TimeoutError || isNatsUnavailable(error)
+                ? timer(200)
+                : throwError(() => error),
+          }),
+        ),
     );
     const productsById = new Map(
       products.map((product) => [product.id, product]),
@@ -242,6 +261,12 @@ export class OrdersService {
       throw new RpcException({
         statusCode: HttpStatus.GATEWAY_TIMEOUT,
         message: 'Products microservice is not responding',
+      });
+    }
+    if (isNatsUnavailable(error)) {
+      throw new RpcException({
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        message: 'Products microservice is unavailable',
       });
     }
     if (

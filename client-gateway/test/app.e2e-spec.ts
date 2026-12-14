@@ -1,8 +1,11 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { EmptyResponseException } from '@nestjs/microservices/errors/empty-response.exception';
 import { OpenAPIObject } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
+import { defer, of, throwError } from 'rxjs';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { RpcCustomExeptionFilter } from '../src/common/exceptions/rpc-exeption.filter';
 import { NATS_SERVERS } from '../src/config/services';
 import { OrdersController } from '../src/orders/orders.controller';
 import { ProductsController } from '../src/products/products.controller';
@@ -10,15 +13,17 @@ import { setupSwagger } from '../src/swagger';
 
 describe('Gateway OpenAPI', () => {
   let app: INestApplication<App>;
+  const send = jest.fn();
 
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({
       controllers: [OrdersController, ProductsController],
-      providers: [{ provide: NATS_SERVERS, useValue: {} }],
+      providers: [{ provide: NATS_SERVERS, useValue: { send } }],
     }).compile();
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api');
+    app.useGlobalFilters(new RpcCustomExeptionFilter());
     app.useGlobalPipes(
       new ValidationPipe({
         transform: true,
@@ -109,5 +114,37 @@ describe('Gateway OpenAPI', () => {
       .get('/api/docs-yaml')
       .expect(200)
       .expect(/^openapi:/m);
+  });
+
+  it('retries a Products list when a subscriber becomes available', async () => {
+    const products = [{ id: 1, slug: 'demo' }];
+    const attempt = jest
+      .fn()
+      .mockReturnValueOnce(
+        throwError(() => new EmptyResponseException('findAllProducts')),
+      )
+      .mockReturnValueOnce(of(products));
+    send.mockReturnValueOnce(defer(attempt));
+
+    await request(app.getHttpServer())
+      .get('/api/products')
+      .expect(200, products);
+
+    expect(attempt).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns 503 without retrying order creation when no subscriber is available', async () => {
+    const attempt = jest.fn(() =>
+      throwError(() => new EmptyResponseException('createOrder')),
+    );
+    send.mockReturnValueOnce(defer(attempt));
+
+    const response = await request(app.getHttpServer())
+      .post('/api/orders')
+      .send({ items: [{ productId: 1, quantity: 1 }] })
+      .expect(503);
+
+    expect(response.body.message).toBe('Orders microservice is unavailable');
+    expect(attempt).toHaveBeenCalledTimes(1);
   });
 });

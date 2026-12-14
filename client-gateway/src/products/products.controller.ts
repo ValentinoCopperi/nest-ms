@@ -11,22 +11,21 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { ClientProxy, RpcException } from '@nestjs/microservices';
+import { ClientProxy } from '@nestjs/microservices';
 import {
   ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiGatewayTimeoutResponse,
-  ApiInternalServerErrorResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { catchError, timeout } from 'rxjs';
 import { GatewayErrorDto } from 'src/common/dtos/gateway-error.dto';
 import { withRpcTimeout } from 'src/common/exceptions/with-rpc-timeout';
 import { NATS_SERVERS } from 'src/config/services';
@@ -57,17 +56,12 @@ export class ProductsController {
     description: 'El slug ya existe.',
     type: GatewayErrorDto,
   })
-  @ApiInternalServerErrorResponse({
-    description: 'Error de Products o tiempo de espera agotado.',
-    type: GatewayErrorDto,
-  })
+  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   createProduct(@Body() createProductDto: CreateProductDto) {
-    return this.productsClient.send('createProduct', createProductDto).pipe(
-      timeout(5000),
-      catchError((error) => {
-        throw new RpcException(error);
-      }),
-    );
+    return this.productsClient
+      .send('createProduct', createProductDto)
+      .pipe(withRpcTimeout('Products'));
   }
 
   @Get('health')
@@ -93,12 +87,12 @@ export class ProductsController {
     description: 'Paginación inválida.',
     type: GatewayErrorDto,
   })
+  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   getProducts(@Query() filters: FilterProductsDto) {
-    return this.productsClient.send('findAllProducts', filters).pipe(
-      catchError((error) => {
-        throw new RpcException(error);
-      }),
-    );
+    return this.productsClient
+      .send('findAllProducts', filters)
+      .pipe(withRpcTimeout('Products', { retryRead: true }));
   }
 
   @Post('validate')
@@ -113,14 +107,12 @@ export class ProductsController {
     description: 'IDs inválidos, productos inexistentes o inactivos.',
     type: GatewayErrorDto,
   })
+  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   validateProducts(@Body() validateProductsDto: ValidateProductsDto) {
     return this.productsClient
       .send('validateProducts', validateProductsDto)
-      .pipe(
-        catchError((error) => {
-          throw new RpcException(error);
-        }),
-      );
+      .pipe(withRpcTimeout('Products', { retryRead: true }));
   }
 
   @Get(':id')
@@ -137,12 +129,12 @@ export class ProductsController {
     description: 'Producto inexistente.',
     type: GatewayErrorDto,
   })
+  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   async getProductById(@Param('id') q: string) {
-    return this.productsClient.send('findOneProduct', { q }).pipe(
-      catchError((error) => {
-        throw new RpcException(error);
-      }),
-    );
+    return this.productsClient
+      .send('findOneProduct', { q })
+      .pipe(withRpcTimeout('Products', { retryRead: true }));
   }
 
   @Put(':id')
@@ -179,6 +171,7 @@ export class ProductsController {
     type: GatewayErrorDto,
   })
   @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   updateProductById(
     @Param() { id }: ProductIdDto,
     @Body() changes: UpdateProductDto,
@@ -198,6 +191,7 @@ export class ProductsController {
     type: GatewayErrorDto,
   })
   @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   deleteProductById(@Param() { id }: ProductIdDto) {
     return this.productsClient
       .send('removeProduct', { id })

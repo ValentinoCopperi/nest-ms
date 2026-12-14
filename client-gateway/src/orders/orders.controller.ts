@@ -12,7 +12,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { ClientProxy, RpcException } from '@nestjs/microservices';
+import { ClientProxy } from '@nestjs/microservices';
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -24,7 +24,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
-  ApiRequestTimeoutResponse,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { GatewayErrorDto } from 'src/common/dtos/gateway-error.dto';
@@ -32,7 +32,6 @@ import { NATS_SERVERS } from 'src/config/services';
 import { withRpcTimeout } from 'src/common/exceptions/with-rpc-timeout';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
-import { catchError, timeout, TimeoutError } from 'rxjs';
 import { FilterOrderDto } from './dto/filter-order.dto';
 import { OrderResponseDto } from './dto/order-response.dto';
 import { OrderStatus } from './enum/order-status.enum';
@@ -62,12 +61,11 @@ export class OrdersController {
     type: GatewayErrorDto,
   })
   @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   async createOrder(@Body() createOrderDto: CreateOrderDto) {
-    return this.ordersClient.send('createOrder', createOrderDto).pipe(
-      catchError((error) => {
-        throw new RpcException(error);
-      }),
-    );
+    return this.ordersClient
+      .send('createOrder', createOrderDto)
+      .pipe(withRpcTimeout('Orders', { timeoutMs: 15000 }));
   }
 
   @Get(':uuid')
@@ -82,12 +80,12 @@ export class OrdersController {
     description: 'Orden inexistente.',
     type: GatewayErrorDto,
   })
+  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   async getOrderById(@Param('uuid', ParseUUIDPipe) uuid: string) {
-    return this.ordersClient.send('findOneOrder', { uuid }).pipe(
-      catchError((error) => {
-        throw new RpcException(error);
-      }),
-    );
+    return this.ordersClient
+      .send('findOneOrder', { uuid })
+      .pipe(withRpcTimeout('Orders', { retryRead: true }));
   }
 
   @Get()
@@ -101,22 +99,12 @@ export class OrdersController {
     description: 'Paginación o estado inválidos.',
     type: GatewayErrorDto,
   })
-  @ApiRequestTimeoutResponse({ type: GatewayErrorDto })
+  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   async getOrders(@Query() filterOrderDto: FilterOrderDto) {
-    return this.ordersClient.send('findAllOrders', filterOrderDto).pipe(
-      timeout({
-        each: 5000,
-      }),
-      catchError((error) => {
-        if (error instanceof TimeoutError) {
-          throw new RpcException({
-            statusCode: HttpStatus.REQUEST_TIMEOUT,
-            message: 'Orders microservice is not responding',
-          });
-        }
-        throw new RpcException(error);
-      }),
-    );
+    return this.ordersClient
+      .send('findAllOrders', filterOrderDto)
+      .pipe(withRpcTimeout('Orders', { retryRead: true }));
   }
 
   @Put(':uuid')
@@ -158,6 +146,7 @@ export class OrdersController {
     type: GatewayErrorDto,
   })
   @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   updateOrder(
     @Param('uuid', ParseUUIDPipe) id: string,
     @Body() changes: UpdateOrderDto,
@@ -165,7 +154,7 @@ export class OrdersController {
     // Replacing items can require a catalog lookup before the database write.
     return this.ordersClient
       .send('updateOrder', { ...changes, id })
-      .pipe(withRpcTimeout('Orders', 15000));
+      .pipe(withRpcTimeout('Orders', { timeoutMs: 15000 }));
   }
 
   @Delete(':uuid')
@@ -186,9 +175,10 @@ export class OrdersController {
     type: GatewayErrorDto,
   })
   @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
+  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   removeOrder(@Param('uuid', ParseUUIDPipe) id: string) {
     return this.ordersClient
       .send('removeOrder', { id })
-      .pipe(withRpcTimeout('Orders'));
+      .pipe(withRpcTimeout('Orders', { timeoutMs: 8000 }));
   }
 }

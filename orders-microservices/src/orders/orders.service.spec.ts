@@ -1,5 +1,6 @@
 import { ClientProxy, RpcException } from '@nestjs/microservices';
-import { of, throwError, TimeoutError } from 'rxjs';
+import { EmptyResponseException } from '@nestjs/microservices/errors/empty-response.exception';
+import { defer, of, throwError, TimeoutError } from 'rxjs';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from './orders.service';
@@ -76,14 +77,38 @@ describe('Order creation', () => {
 
   it('does not write an order when product validation fails', async () => {
     const failure = { statusCode: 400, message: 'Products not found: 99' };
-    send.mockReturnValue(throwError(() => failure));
+    const attempt = jest.fn(() => throwError(() => failure));
+    send.mockReturnValue(defer(attempt));
 
     const error: unknown = await service
       .create({ items: [{ productId: 99, quantity: 1 }] })
       .catch((error: unknown) => error);
     expect(error).toBeInstanceOf(RpcException);
     expect((error as RpcException).getError()).toEqual(failure);
+    expect(attempt).toHaveBeenCalledTimes(1);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('retries the catalog lookup and inserts the order only once', async () => {
+    const attempt = jest
+      .fn()
+      .mockReturnValueOnce(
+        throwError(() => new EmptyResponseException('validateProducts')),
+      )
+      .mockReturnValueOnce(of([{ id: 1, slug: 'first', price: 10.25 }]));
+    send.mockReturnValue(defer(attempt));
+    create.mockResolvedValue({
+      id: 'new-order',
+      totalAmount: new Prisma.Decimal('10.25'),
+      orderItem: [],
+    });
+
+    await expect(
+      service.create({ items: [{ productId: 1, quantity: 1 }] }),
+    ).resolves.toMatchObject({ id: 'new-order' });
+
+    expect(attempt).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it('returns a timeout error without writing an order when products does not respond', async () => {

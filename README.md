@@ -58,8 +58,7 @@ nombre, el slug y el precio del producto. Los ítems anteriores tienen `null`
 en los campos de nombre y slug. El campo `price` de cada ítem
 es opcional para compatibilidad con solicitudes anteriores: si se envía, se
 valida su formato, pero el precio guardado siempre se toma del catálogo.
-Si un producto no existe, no se crea la orden. Si productos no responde dentro
-de cinco segundos, órdenes devuelve `504`.
+Si falla la validación del catálogo, la orden no se crea.
 
 Los `PUT` aceptan cambios parciales y devuelven el recurso actualizado con
 `200`. Products acepta `slug`, `name`, `description`, `price` y `active`.
@@ -77,6 +76,20 @@ Los `DELETE` devuelven `204` al completar la operación y `404` para un recurso
 inexistente. Al eliminar una orden también se eliminan sus ítems. Al eliminar
 un producto, los ítems de órdenes existentes conservan el ID y el precio
 guardados.
+
+## Tiempos de espera y reintentos
+
+Las consultas y la validación del catálogo tienen hasta 2 segundos por intento.
+Si vence el plazo o NATS pierde la conexión o se queda sin un consumidor, se
+hace un solo reintento después de 200 ms. Esto también aplica a la validación
+que Orders hace antes de guardar una orden. Los errores de negocio, como un
+producto inexistente, se devuelven en el primer intento.
+
+Las escrituras se envían una vez. El gateway espera hasta 5 segundos para
+escrituras de productos, 15 segundos para crear o actualizar órdenes y 8
+segundos para eliminarlas. Un plazo agotado devuelve `504`. Si NATS o el
+servicio requerido no está disponible, el gateway devuelve `503`. Si se agota
+el plazo de una escritura, su resultado puede haber quedado guardado en el servicio.
 
 ## Swagger del gateway
 
