@@ -100,6 +100,29 @@ El contrato OpenAPI también está disponible en
 [YAML](http://localhost:3000/api/docs-yaml). Si cambias `CLIENT_GATEWAY_PORT`,
 usa ese puerto en los enlaces.
 
+## Seguir una creación de orden por su Request ID
+
+En `POST /api/orders`, el Gateway genera un UUID y lo devuelve en el encabezado
+`X-Request-Id`. Envía el mismo ID a Orders en los encabezados de NATS, y Orders
+lo reenvía a Products cuando valida el catálogo. Los tres registran el ID y la
+duración de su operación en logs JSON. El Gateway también registra el código HTTP.
+
+Usá el ID de un producto activo en el cuerpo. Copiá el `X-Request-Id` de la
+respuesta y buscá ese valor en los logs.
+
+```bash
+curl -i http://localhost:3000/api/orders \
+  -H 'Content-Type: application/json' \
+  -d '{"items":[{"productId":1,"quantity":1}]}'
+
+docker compose --env-file .env.dev logs client-gateway orders-ms products-ms \
+  | rg -F '<X-Request-Id de la respuesta>'
+```
+
+Al repetir con un `productId` inexistente, Products registra el fallo de
+validación, Orders indica que falló al calcular los ítems y el Gateway devuelve
+`400` con el mismo ID que figura en esos logs.
+
 ## Desarrollo
 
 Con Docker Desktop iniciado y `.env.dev` configurado:

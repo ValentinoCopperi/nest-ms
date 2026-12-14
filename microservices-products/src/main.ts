@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { ConsoleLogger } from '@nestjs/common';
 import type { NatsConnection } from 'nats';
 import { AppModule } from './app.module';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
@@ -6,7 +7,9 @@ import { envs } from './config/envs';
 import { HealthService } from './health/health.service';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    logger: new ConsoleLogger({ json: true }),
+  });
   const nats = app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.NATS,
     options: {

@@ -1,17 +1,21 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { envs } from './config/envs';
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { ConsoleLogger, Logger, ValidationPipe } from '@nestjs/common';
 import { RpcCustomExeptionFilter } from './common/exceptions/rpc-exeption.filter';
 import { HttpCustomExceptionFilter } from './common/exceptions/http-exception.filter';
 import { setupSwagger } from './swagger';
+import { setupCreateOrderRequestId } from './orders/create-order-request-id';
 
 async function bootstrap() {
   const logger = new Logger('Main-Gateway');
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    logger: new ConsoleLogger({ json: true }),
+  });
 
   app.setGlobalPrefix('api');
+  setupCreateOrderRequestId(app);
 
   app.useGlobalPipes(
     new ValidationPipe({

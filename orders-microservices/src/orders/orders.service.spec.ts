@@ -1,5 +1,6 @@
-import { ClientProxy, RpcException } from '@nestjs/microservices';
+import { ClientProxy, NatsRecord, RpcException } from '@nestjs/microservices';
 import { EmptyResponseException } from '@nestjs/microservices/errors/empty-response.exception';
+import type { MsgHdrs } from 'nats';
 import { defer, of, throwError, TimeoutError } from 'rxjs';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -76,15 +77,23 @@ describe('Order creation', () => {
   });
 
   it('does not write an order when product validation fails', async () => {
+    const requestId = '38f3e913-1c3c-4936-8208-6ca627d55415';
     const failure = { statusCode: 400, message: 'Products not found: 99' };
     const attempt = jest.fn(() => throwError(() => failure));
     send.mockReturnValue(defer(attempt));
 
     const error: unknown = await service
-      .create({ items: [{ productId: 99, quantity: 1 }] })
+      .create({ items: [{ productId: 99, quantity: 1 }] }, requestId)
       .catch((error: unknown) => error);
     expect(error).toBeInstanceOf(RpcException);
     expect((error as RpcException).getError()).toEqual(failure);
+    const [pattern, message] = send.mock.lastCall as [
+      string,
+      NatsRecord<unknown, MsgHdrs>,
+    ];
+    expect(pattern).toBe('validateProducts');
+    expect(message.data).toEqual({ ids: [99] });
+    expect(message.headers?.get('x-request-id')).toBe(requestId);
     expect(attempt).toHaveBeenCalledTimes(1);
     expect(create).not.toHaveBeenCalled();
   });

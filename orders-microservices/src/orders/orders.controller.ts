@@ -5,7 +5,14 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import {
+  Ctx,
+  MessagePattern,
+  NatsContext,
+  Payload,
+  RpcException,
+} from '@nestjs/microservices';
+import type { MsgHdrs } from 'nats';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { OrderIdDto, UpdateOrderDto } from './dto/update-order.dto';
@@ -31,8 +38,13 @@ export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @MessagePattern('createOrder')
-  create(@Payload() createOrderDto: CreateOrderDto) {
-    return this.ordersService.create(createOrderDto);
+  create(
+    @Payload() createOrderDto: CreateOrderDto,
+    @Ctx() context: NatsContext,
+  ) {
+    const headers = context.getHeaders() as MsgHdrs | undefined;
+    const requestId = headers?.get('x-request-id') || undefined;
+    return this.ordersService.create(createOrderDto, requestId);
   }
 
   @MessagePattern('findAllOrders')

@@ -1,7 +1,9 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import type { NatsRecord } from '@nestjs/microservices';
 import { EmptyResponseException } from '@nestjs/microservices/errors/empty-response.exception';
 import { OpenAPIObject } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
+import type { MsgHdrs } from 'nats';
 import { defer, of, throwError } from 'rxjs';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -9,6 +11,7 @@ import { RpcCustomExeptionFilter } from '../src/common/exceptions/rpc-exeption.f
 import { NATS_SERVERS } from '../src/config/services';
 import { HealthController } from '../src/health/health.controller';
 import { HEALTH_ENDPOINTS, HealthService } from '../src/health/health.service';
+import { setupCreateOrderRequestId } from '../src/orders/create-order-request-id';
 import { OrdersController } from '../src/orders/orders.controller';
 import { ProductsController } from '../src/products/products.controller';
 import { setupSwagger } from '../src/swagger';
@@ -38,6 +41,7 @@ describe('Gateway OpenAPI', () => {
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api');
+    setupCreateOrderRequestId(app);
     app.useGlobalFilters(new RpcCustomExeptionFilter());
     app.useGlobalPipes(
       new ValidationPipe({
@@ -121,6 +125,14 @@ describe('Gateway OpenAPI', () => {
     expect(
       spec.paths['/api/health/dependencies'].get?.responses['503'],
     ).toBeDefined();
+    for (const status of ['201', '400', '500', '503', '504']) {
+      const response = spec.paths['/api/orders'].post?.responses[status];
+      expect(response).toMatchObject({
+        headers: {
+          'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+        },
+      });
+    }
   });
 
   it('keeps liveness independent from readiness when NATS fails', async () => {
@@ -227,6 +239,49 @@ describe('Gateway OpenAPI', () => {
     expect(attempt).toHaveBeenCalledTimes(2);
   });
 
+  it('returns a fresh request ID and propagates it in the NATS header', async () => {
+    const payload = { items: [{ productId: 1, quantity: 1 }] };
+    send.mockReturnValueOnce(of({ id: 'new-order' }));
+
+    const response = await request(app.getHttpServer())
+      .post('/api/orders')
+      .set('X-Request-Id', 'client-supplied')
+      .send(payload)
+      .expect(201)
+      .expect('X-Request-Id', /^[0-9a-f-]{36}$/);
+
+    const [pattern, message] = send.mock.lastCall as [
+      string,
+      NatsRecord<unknown, MsgHdrs>,
+    ];
+    expect(pattern).toBe('createOrder');
+    expect(message.data).toEqual(payload);
+    expect(message.headers?.get('x-request-id')).toBe(
+      response.headers['x-request-id'],
+    );
+  });
+
+  it('returns a request ID for malformed or invalid orders without calling NATS', async () => {
+    send.mockClear();
+    const server = app.getHttpServer();
+    const malformed = await request(server)
+      .post('/api/orders')
+      .set('Content-Type', 'application/json')
+      .send('{"items":')
+      .expect(400)
+      .expect('X-Request-Id', /^[0-9a-f-]{36}$/);
+    const invalid = await request(server)
+      .post('/api/orders')
+      .send({ items: [] })
+      .expect(400)
+      .expect('X-Request-Id', /^[0-9a-f-]{36}$/);
+
+    expect(malformed.headers['x-request-id']).not.toBe(
+      invalid.headers['x-request-id'],
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('returns 503 without retrying order creation when no subscriber is available', async () => {
     const attempt = jest.fn(() =>
       throwError(() => new EmptyResponseException('createOrder')),
@@ -236,7 +291,8 @@ describe('Gateway OpenAPI', () => {
     const response = await request(app.getHttpServer())
       .post('/api/orders')
       .send({ items: [{ productId: 1, quantity: 1 }] })
-      .expect(503);
+      .expect(503)
+      .expect('X-Request-Id', /^[0-9a-f-]{36}$/);
 
     expect(response.body.message).toBe('Orders microservice is unavailable');
     expect(attempt).toHaveBeenCalledTimes(1);

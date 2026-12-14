@@ -1,10 +1,18 @@
 import {
   Controller,
   HttpStatus,
+  Logger,
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
+import {
+  Ctx,
+  MessagePattern,
+  NatsContext,
+  Payload,
+  RpcException,
+} from '@nestjs/microservices';
+import type { MsgHdrs } from 'nats';
 import { ProductsService } from './products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { ProductIdDto, UpdateProductDto } from './dto/update-product.dto';
@@ -28,6 +36,8 @@ import { ValidateProductsDto } from './dto/validate-products.dto';
   }),
 )
 export class ProductsController {
+  private readonly logger = new Logger(ProductsController.name);
+
   constructor(private readonly productsService: ProductsService) {}
 
   @MessagePattern('createProduct')
@@ -56,7 +66,30 @@ export class ProductsController {
   }
 
   @MessagePattern('validateProducts')
-  validateProducts(@Payload() { ids }: ValidateProductsDto) {
-    return this.productsService.validateProducts(ids);
+  async validateProducts(
+    @Payload() { ids }: ValidateProductsDto,
+    @Ctx() context: NatsContext,
+  ) {
+    const headers = context.getHeaders() as MsgHdrs | undefined;
+    const requestId = headers?.get('x-request-id');
+    if (!requestId) {
+      return this.productsService.validateProducts(ids);
+    }
+
+    const startedAt = performance.now();
+    let outcome = 'error';
+    try {
+      const products = await this.productsService.validateProducts(ids);
+      outcome = 'success';
+      return products;
+    } finally {
+      this.logger.log({
+        service: 'products-ms',
+        operation: 'validateProducts',
+        requestId,
+        outcome,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
+    }
   }
 }

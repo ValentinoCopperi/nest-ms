@@ -11,14 +11,16 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
-import { ClientProxy } from '@nestjs/microservices';
+import { ClientProxy, NatsRecordBuilder } from '@nestjs/microservices';
 import {
   ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiGatewayTimeoutResponse,
+  ApiInternalServerErrorResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -27,6 +29,7 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { headers } from 'nats';
 import { GatewayErrorDto } from 'src/common/dtos/gateway-error.dto';
 import { NATS_SERVERS } from 'src/config/services';
 import { withRpcTimeout } from 'src/common/exceptions/with-rpc-timeout';
@@ -35,11 +38,23 @@ import { UpdateOrderDto } from './dto/update-order.dto';
 import { FilterOrderDto } from './dto/filter-order.dto';
 import { OrderResponseDto } from './dto/order-response.dto';
 import { OrderStatus } from './enum/order-status.enum';
+import {
+  REQUEST_ID_HEADER,
+  type OrderCreationResponse,
+} from './create-order-request-id';
 
 const orderUuid = {
   name: 'uuid',
   schema: { type: 'string', format: 'uuid' },
   example: '90e0f072-bf94-4b5f-9e74-2ef4eda5c636',
+};
+
+const requestIdResponseHeaders = {
+  [REQUEST_ID_HEADER]: {
+    description:
+      'Identificador generado por el Gateway para seguir esta solicitud en los logs.',
+    schema: { type: 'string', format: 'uuid' },
+  },
 };
 
 @ApiTags('Orders')
@@ -55,16 +70,42 @@ export class OrdersController {
     description:
       'Valida los productos activos, calcula el total y guarda sus nombres, slugs y precios en los ítems.',
   })
-  @ApiCreatedResponse({ type: OrderResponseDto })
+  @ApiCreatedResponse({
+    type: OrderResponseDto,
+    headers: requestIdResponseHeaders,
+  })
   @ApiBadRequestResponse({
     description: 'Datos inválidos, productos inexistentes o inactivos.',
     type: GatewayErrorDto,
+    headers: requestIdResponseHeaders,
   })
-  @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
-  @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
-  async createOrder(@Body() createOrderDto: CreateOrderDto) {
+  @ApiInternalServerErrorResponse({
+    type: GatewayErrorDto,
+    headers: requestIdResponseHeaders,
+  })
+  @ApiGatewayTimeoutResponse({
+    type: GatewayErrorDto,
+    headers: requestIdResponseHeaders,
+  })
+  @ApiServiceUnavailableResponse({
+    type: GatewayErrorDto,
+    headers: requestIdResponseHeaders,
+  })
+  createOrder(
+    @Body() createOrderDto: CreateOrderDto,
+    @Res({ passthrough: true }) response: OrderCreationResponse,
+  ) {
+    const messageHeaders = headers();
+    messageHeaders.set(
+      REQUEST_ID_HEADER.toLowerCase(),
+      response.locals.requestId,
+    );
+    const message = new NatsRecordBuilder(createOrderDto)
+      .setHeaders(messageHeaders)
+      .build();
+
     return this.ordersClient
-      .send('createOrder', createOrderDto)
+      .send('createOrder', message)
       .pipe(withRpcTimeout('Orders', { timeoutMs: 15000 }));
   }
 

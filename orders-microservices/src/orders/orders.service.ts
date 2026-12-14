@@ -1,5 +1,11 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
-import { ClientProxy, RpcException } from '@nestjs/microservices';
+import {
+  ClientProxy,
+  NatsRecord,
+  NatsRecordBuilder,
+  RpcException,
+} from '@nestjs/microservices';
+import { headers } from 'nats';
 import {
   firstValueFrom,
   retry,
@@ -46,11 +52,16 @@ export class OrdersService {
     @Inject(NATS_SERVERS) private readonly productsClient: ClientProxy,
   ) {}
 
-  async create(createOrderDto: CreateOrderDto) {
+  async create(createOrderDto: CreateOrderDto, requestId?: string) {
+    const startedAt = performance.now();
+    let stage = 'priceItems';
+    let orderId: string | undefined;
     try {
       const { items, totalAmount, totalItems } = await this.priceItems(
         createOrderDto.items,
+        requestId,
       );
+      stage = 'persistOrder';
       const order = await this.prisma.order.create({
         data: {
           totalAmount,
@@ -59,9 +70,23 @@ export class OrdersService {
         },
         include: { orderItem: true },
       });
-      return orderResponse(order);
+      const result = orderResponse(order);
+      orderId = result.id;
+      return result;
     } catch (error: unknown) {
       this.handleWriteError(error);
+    } finally {
+      if (requestId) {
+        this.logger.log({
+          service: 'orders-ms',
+          operation: 'createOrder',
+          requestId,
+          stage,
+          orderId,
+          outcome: orderId === undefined ? 'error' : 'success',
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+      }
     }
   }
 
@@ -183,7 +208,10 @@ export class OrdersService {
     });
   }
 
-  private async priceItems(orderItems: CreateOrderDto['items']) {
+  private async priceItems(
+    orderItems: CreateOrderDto['items'],
+    requestId?: string,
+  ) {
     const totalItems = orderItems.reduce(
       (total, item) => total + item.quantity,
       0,
@@ -196,9 +224,19 @@ export class OrdersService {
     }
 
     const productIds = [...new Set(orderItems.map((item) => item.productId))];
+    const payload = { ids: productIds };
+    let message: typeof payload | NatsRecord = payload;
+    if (requestId) {
+      const messageHeaders = headers();
+      messageHeaders.set('x-request-id', requestId);
+      message = new NatsRecordBuilder(payload)
+        .setHeaders(messageHeaders)
+        .build();
+    }
+
     const products = await firstValueFrom(
       this.productsClient
-        .send<CatalogProduct[]>('validateProducts', { ids: productIds })
+        .send<CatalogProduct[]>('validateProducts', message)
         .pipe(
           timeout({ first: 2000 }),
           throwIfEmpty(),
