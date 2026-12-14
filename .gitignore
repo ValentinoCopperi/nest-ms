@@ -18,6 +18,10 @@ mysql_data/
 crash.log
 crash.*.log
 
+
+.env
+
+
 # Operating system files
 .DS_Store
 Thumbs.db

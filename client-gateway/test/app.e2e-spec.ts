@@ -7,6 +7,8 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { RpcCustomExeptionFilter } from '../src/common/exceptions/rpc-exeption.filter';
 import { NATS_SERVERS } from '../src/config/services';
+import { HealthController } from '../src/health/health.controller';
+import { HEALTH_ENDPOINTS, HealthService } from '../src/health/health.service';
 import { OrdersController } from '../src/orders/orders.controller';
 import { ProductsController } from '../src/products/products.controller';
 import { setupSwagger } from '../src/swagger';
@@ -14,11 +16,24 @@ import { setupSwagger } from '../src/swagger';
 describe('Gateway OpenAPI', () => {
   let app: INestApplication<App>;
   const send = jest.fn();
+  const connect = jest.fn().mockResolvedValue(undefined);
+  const flush = jest.fn().mockResolvedValue(undefined);
+  const endpoints = {
+    orders: 'http://orders-ms:3002',
+    products: 'http://products-ms:3001',
+  };
 
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({
-      controllers: [OrdersController, ProductsController],
-      providers: [{ provide: NATS_SERVERS, useValue: { send } }],
+      controllers: [OrdersController, ProductsController, HealthController],
+      providers: [
+        HealthService,
+        { provide: HEALTH_ENDPOINTS, useValue: endpoints },
+        {
+          provide: NATS_SERVERS,
+          useValue: { send, connect, unwrap: () => ({ flush }) },
+        },
+      ],
     }).compile();
 
     app = moduleFixture.createNestApplication();
@@ -37,6 +52,10 @@ describe('Gateway OpenAPI', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it('serves Swagger UI under /api/docs', () => {
@@ -61,6 +80,9 @@ describe('Gateway OpenAPI', () => {
       ]),
     );
     expect(operations).toEqual({
+      '/api/health/dependencies': ['get'],
+      '/api/health/live': ['get'],
+      '/api/health/ready': ['get'],
       '/api/orders': ['get', 'post'],
       '/api/orders/{uuid}': ['delete', 'get', 'put'],
       '/api/products': ['get', 'post'],
@@ -95,6 +117,78 @@ describe('Gateway OpenAPI', () => {
     expect(spec.paths['/api/products/{id}'].delete?.responses['204']).toEqual({
       description: 'Producto eliminado.',
     });
+    expect(spec.paths['/api/health/ready'].get?.responses['503']).toBeDefined();
+    expect(
+      spec.paths['/api/health/dependencies'].get?.responses['503'],
+    ).toBeDefined();
+  });
+
+  it('keeps liveness independent from readiness when NATS fails', async () => {
+    const server = app.getHttpServer();
+    await request(server)
+      .get('/api/health/ready')
+      .expect(200, { status: 'ok', nats: 'up' });
+
+    flush.mockRejectedValueOnce(new Error('NATS unavailable'));
+    await request(server)
+      .get('/api/health/ready')
+      .expect(503, { status: 'error', nats: 'down' });
+    await request(server).get('/api/health/live').expect(200, { status: 'ok' });
+  });
+
+  it('reports each service when Products is down and keeps the Gateway ready', async () => {
+    const fetchProbe = jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation((url) => {
+        if (String(url) === `${endpoints.orders}/health/dependencies`) {
+          return Promise.resolve(
+            Response.json(
+              {
+                status: 'error',
+                details: {
+                  nats: { status: 'up' },
+                  mysql: { status: 'up' },
+                  products: { status: 'down' },
+                },
+              },
+              { status: 503 },
+            ),
+          );
+        }
+        expect(String(url)).toBe(`${endpoints.products}/health/dependencies`);
+        return Promise.resolve(
+          Response.json(
+            {
+              status: 'error',
+              details: {
+                nats: { status: 'up' },
+                mysql: {
+                  status: 'down',
+                  message: 'Internal connection details',
+                },
+              },
+            },
+            { status: 503 },
+          ),
+        );
+      });
+
+    const server = app.getHttpServer();
+    await request(server)
+      .get('/api/health/dependencies')
+      .expect(503, {
+        status: 'error',
+        orders: {
+          status: 'down',
+          checks: { nats: 'up', mysql: 'up', products: 'down' },
+        },
+        products: { status: 'down', checks: { nats: 'up', mysql: 'down' } },
+      });
+    expect(fetchProbe).toHaveBeenCalledTimes(2);
+
+    await request(server)
+      .get('/api/health/ready')
+      .expect(200, { status: 'ok', nats: 'up' });
   });
 
   it('keeps null and invalid nested values rejected by the documented PUT DTOs', async () => {

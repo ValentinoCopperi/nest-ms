@@ -31,6 +31,8 @@ services:
     environment:
       - PORT=${CLIENT_GATEWAY_PORT}
       - NATS_SERVERS=nats://nats-server:4222
+      - ORDERS_HEALTH_URL=http://orders-ms:3002
+      - PRODUCTS_HEALTH_URL=http://products-ms:3001
       - TSC_WATCHFILE=DynamicPriorityPolling
       - TSC_WATCHDIRECTORY=RecursiveDirectoryUsingDynamicPriorityPolling
     depends_on:

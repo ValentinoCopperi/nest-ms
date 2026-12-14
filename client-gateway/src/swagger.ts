@@ -8,6 +8,7 @@ export function setupSwagger(app: INestApplication) {
     .setVersion('0.0.1')
     .addTag('Products', 'Catálogo de productos')
     .addTag('Orders', 'Órdenes e ítems')
+    .addTag('Health', 'Estado del Gateway y diagnóstico de los microservicios')
     .build();
 
   SwaggerModule.setup(

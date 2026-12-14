@@ -94,7 +94,7 @@ el plazo de una escritura, su resultado puede haber quedado guardado en el servi
 ## Swagger del gateway
 
 Con el gateway levantado, abre [Swagger UI](http://localhost:3000/api/docs).
-Desde «Try it out» puedes ejecutar las operaciones de Products y Orders.
+Desde «Try it out» podés ejecutar las operaciones de Products, Orders y Health.
 El contrato OpenAPI también está disponible en
 [JSON](http://localhost:3000/api/docs-json) y
 [YAML](http://localhost:3000/api/docs-yaml). Si cambias `CLIENT_GATEWAY_PORT`,
@@ -134,6 +134,26 @@ Para ejecutar las pruebas de regresión, desde cada microservicio:
 npm run build
 npm test -- --runInBand
 ```
+
+## Sondas HTTP del Gateway
+
+| Sonda | Qué comprueba |
+| --- | --- |
+| `GET /api/health/live` | Devuelve `200` si el Gateway responde por HTTP. |
+| `GET /api/health/ready` | Devuelve `200` si el Gateway puede comunicarse con NATS y `503` si falla la conexión. |
+| `GET /api/health/dependencies` | Consulta las sondas internas de Orders y Products en paralelo. Devuelve `200` si todos los chequeos pasan y `503` con el estado de ambos servicios si alguno falla. |
+
+Las tres rutas están en la sección **Health** de Swagger. La disponibilidad del
+Gateway depende de NATS. Si Products falla, el diagnóstico lo indica y se pueden
+seguir leyendo órdenes mientras Orders y NATS estén disponibles.
+
+```bash
+curl -i http://localhost:3000/api/health/dependencies
+```
+
+Compose configura `ORDERS_HEALTH_URL` y `PRODUCTS_HEALTH_URL` con las direcciones
+internas de los servicios. Fuera de Compose, los valores por defecto usan
+`127.0.0.1` con los puertos `3002` para Orders y `3001` para Products.
 
 ## Sondas internas de Orders y Products
 
