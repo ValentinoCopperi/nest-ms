@@ -77,6 +77,32 @@ inexistente. Al eliminar una orden también se eliminan sus ítems. Al eliminar
 un producto, los ítems de órdenes existentes conservan el ID y el precio
 guardados.
 
+## Listado, estadísticas y notas de clientes
+
+| Operación | Endpoint |
+| --- | --- |
+| Listar clientes | `GET /api/customers?page=1&limit=10&active=true&search=ada` |
+| Consultar totales por estado | `GET /api/customers/stats` |
+| Consultar notas de un cliente | `GET /api/customers/:id/notes?page=1&limit=10` |
+| Agregar una nota | `POST /api/customers/:id/notes` |
+
+El listado busca por nombre o correo y admite `active=true` o `active=false`.
+Los listados devuelven `items`, `page`, `limit` y `hasMore`, con hasta 100
+resultados por página. Para agregar una nota, enviá
+`{"body":"Prefiere recibir avisos por correo."}`. Las notas quedan asociadas
+al cliente y se pueden consultar aunque el perfil esté inactivo.
+
+Las bases nuevas aplican el SQL de Customers al inicializar su volumen. Para
+un volumen existente, ejecutá la migración de notas antes de reconstruir el
+servicio.
+
+```bash
+docker compose --env-file .env.dev exec -T customers-db \
+  sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' \
+  < customers-microservice/migrations/002_create_customer_notes.sql
+docker compose --env-file .env.dev up -d --build customers-ms client-gateway
+```
+
 ## Tiempos de espera y reintentos
 
 Las consultas y la validación del catálogo tienen hasta 2 segundos por intento.

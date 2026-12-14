@@ -91,8 +91,10 @@ describe('Gateway OpenAPI', () => {
       ]),
     );
     expect(operations).toEqual({
-      '/api/customers': ['post'],
+      '/api/customers': ['get', 'post'],
+      '/api/customers/stats': ['get'],
       '/api/customers/{id}': ['get', 'patch'],
+      '/api/customers/{id}/notes': ['get', 'post'],
       '/api/customers/{id}/status': ['patch'],
       '/api/health/dependencies': ['get'],
       '/api/health/live': ['get'],

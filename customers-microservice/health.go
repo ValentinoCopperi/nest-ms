@@ -69,7 +69,7 @@ func (p healthProbes) checkMySQL(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	var id string
-	err := p.db.QueryRowContext(ctx, "SELECT id FROM customers LIMIT 1").Scan(&id)
+	err := p.db.QueryRowContext(ctx, "SELECT c.id FROM customers c LEFT JOIN customer_notes n ON n.customer_id = c.id LIMIT 1").Scan(&id)
 	return err == nil || errors.Is(err, sql.ErrNoRows)
 }
 

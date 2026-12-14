@@ -52,7 +52,10 @@ func (s customerStore) setActive(ctx context.Context, id string, active bool) (c
 	return s.write(ctx, id, "UPDATE customers SET active = ? WHERE id = ?", active, id)
 }
 
-const selectCustomer = "SELECT id, name, email, active, created_at, updated_at FROM customers WHERE id = ?"
+const (
+	selectCustomers = "SELECT id, name, email, active, created_at, updated_at FROM customers"
+	selectCustomer  = selectCustomers + " WHERE id = ?"
+)
 
 func (s customerStore) write(ctx context.Context, id, query string, args ...any) (customer, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -71,7 +74,7 @@ func (s customerStore) write(ctx context.Context, id, query string, args ...any)
 	return result, tx.Commit()
 }
 
-func readCustomer(row *sql.Row) (customer, error) {
+func readCustomer(row interface{ Scan(...any) error }) (customer, error) {
 	var result customer
 	err := row.Scan(&result.ID, &result.Name, &result.Email, &result.Active, &result.CreatedAt, &result.UpdatedAt)
 	return result, err

@@ -114,7 +114,7 @@ services:
       MYSQL_PASSWORD: ${CUSTOMERS_DB_PASSWORD:-customers-local}
     volumes:
       - customers-ms-db:/var/lib/mysql
-      - ./customers-microservice/migrations/001_create_customers.sql:/docker-entrypoint-initdb.d/001_create_customers.sql:ro
+      - ./customers-microservice/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test:
         - CMD-SHELL

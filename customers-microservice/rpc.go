@@ -44,6 +44,10 @@ func subscribeCustomers(conn *nats.Conn, service customerService, logger *slog.L
 	}{
 		{"customers.profile.create.v1", replyToNest(logger, service.create)},
 		{"customers.profile.get.v1", replyToNest(logger, service.get)},
+		{"customers.profile.list.v1", replyToNest(logger, service.list)},
+		{"customers.stats.v1", replyToNest(logger, service.stats)},
+		{"customers.notes.list.v1", replyToNest(logger, service.notes)},
+		{"customers.notes.add.v1", replyToNest(logger, service.addNote)},
 		{"customers.profile.update.v1", replyToNest(logger, service.update)},
 		{"customers.status.set.v1", replyToNest(logger, service.setStatus)},
 		{"customers.validate.v1", replyToNest(logger, service.status)},
