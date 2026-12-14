@@ -1,4 +1,5 @@
 import { ApiProperty, PickType } from '@nestjs/swagger';
+import { PageResponseDto } from '../../common/dtos/page-response.dto';
 import { CreateProductDto } from './create-product.dto';
 
 export class ProductResponseDto extends PickType(CreateProductDto, [
@@ -34,4 +35,9 @@ export class ProductsHealthResponseDto {
 
   @ApiProperty({ type: 'string', format: 'date-time' })
   timestap: string;
+}
+
+export class ProductPageDto extends PageResponseDto {
+  @ApiProperty({ type: [ProductResponseDto] })
+  items: ProductResponseDto[];
 }

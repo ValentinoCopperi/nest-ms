@@ -244,7 +244,12 @@ describe('Gateway OpenAPI', () => {
   });
 
   it('retries a Products list when a subscriber becomes available', async () => {
-    const products = [{ id: 1, slug: 'demo' }];
+    const products = {
+      items: [{ id: 1, slug: 'demo' }],
+      page: 1,
+      limit: 10,
+      hasMore: false,
+    };
     const attempt = jest
       .fn()
       .mockReturnValueOnce(
@@ -258,6 +263,40 @@ describe('Gateway OpenAPI', () => {
       .expect(200, products);
 
     expect(attempt).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes numeric and boolean list filters to the microservices', async () => {
+    const server = app.getHttpServer();
+    const page = { items: [], page: 2, limit: 10, hasMore: false };
+    send.mockReturnValueOnce(of(page));
+    await request(server)
+      .get('/api/products?page=2&active=false&minPrice=12.5&sortBy=price')
+      .expect(200, page);
+    expect(send).toHaveBeenLastCalledWith(
+      'findAllProducts',
+      expect.objectContaining({
+        page: 2,
+        limit: 10,
+        active: false,
+        minPrice: 12.5,
+        sortBy: 'price',
+      }),
+    );
+
+    send.mockReturnValueOnce(of(page));
+    await request(server)
+      .get('/api/orders?page=2&paid=false&createdFrom=2026-12-01&sortOrder=asc')
+      .expect(200, page);
+    expect(send).toHaveBeenLastCalledWith(
+      'findAllOrders',
+      expect.objectContaining({
+        page: 2,
+        limit: 10,
+        paid: false,
+        createdFrom: '2026-12-01',
+        sortOrder: 'asc',
+      }),
+    );
   });
 
   it('returns a fresh request ID and propagates it in the NATS header', async () => {

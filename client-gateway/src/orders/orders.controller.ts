@@ -36,7 +36,7 @@ import { withRpcTimeout } from 'src/common/exceptions/with-rpc-timeout';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { FilterOrderDto } from './dto/filter-order.dto';
-import { OrderResponseDto } from './dto/order-response.dto';
+import { OrderPageDto, OrderResponseDto } from './dto/order-response.dto';
 import { OrderStatus } from './enum/order-status.enum';
 import {
   REQUEST_ID_HEADER,
@@ -133,18 +133,18 @@ export class OrdersController {
   @ApiOperation({
     summary: 'Listar órdenes',
     description:
-      'Devuelve una página ordenada de la más reciente a la más antigua.',
+      'Por defecto ordena de la más reciente a la más antigua. Admite filtros de estado, cliente, pago y fecha.',
   })
-  @ApiOkResponse({ type: [OrderResponseDto] })
+  @ApiOkResponse({ type: OrderPageDto })
   @ApiBadRequestResponse({
-    description: 'Paginación o estado inválidos.',
+    description: 'Paginación, filtros u ordenamiento inválidos.',
     type: GatewayErrorDto,
   })
   @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
   @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   async getOrders(@Query() filterOrderDto: FilterOrderDto) {
     return this.ordersClient
-      .send('findAllOrders', filterOrderDto)
+      .send<OrderPageDto>('findAllOrders', filterOrderDto)
       .pipe(withRpcTimeout('Orders', { retryRead: true }));
   }
 

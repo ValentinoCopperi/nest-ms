@@ -5,10 +5,10 @@ import {
   IsEmail,
   IsString,
   Matches,
-  Max,
   MaxLength,
   ValidateIf,
 } from 'class-validator';
+import { PageResponseDto } from '../common/dtos/page-response.dto';
 import { PaginationDto } from '../common/dtos/pagination.dto';
 
 export class CreateCustomerDto {
@@ -54,27 +54,7 @@ export class CustomerResponseDto extends CreateCustomerDto {
   updatedAt: string;
 }
 
-export class CustomerPaginationDto extends PaginationDto {
-  @ApiPropertyOptional({
-    type: 'integer',
-    minimum: 1,
-    maximum: 10000,
-    default: 1,
-  })
-  @Max(10000)
-  override page = 1;
-
-  @ApiPropertyOptional({
-    type: 'integer',
-    minimum: 1,
-    maximum: 100,
-    default: 10,
-  })
-  @Max(100)
-  override limit = 10;
-}
-
-export class ListCustomersDto extends CustomerPaginationDto {
+export class ListCustomersDto extends PaginationDto {
   @ApiPropertyOptional({ description: 'Filtra por estado del cliente.' })
   @Transform(({ value }: { value: unknown }) => {
     if (value === 'true') return true;
@@ -98,18 +78,7 @@ export class ListCustomersDto extends CustomerPaginationDto {
   search?: string;
 }
 
-class PageDto {
-  @ApiProperty({ type: 'integer' })
-  page: number;
-
-  @ApiProperty({ type: 'integer' })
-  limit: number;
-
-  @ApiProperty()
-  hasMore: boolean;
-}
-
-export class CustomerPageDto extends PageDto {
+export class CustomerPageDto extends PageResponseDto {
   @ApiProperty({ type: [CustomerResponseDto] })
   items: CustomerResponseDto[];
 }
@@ -150,7 +119,7 @@ export class CustomerNoteDto extends CreateCustomerNoteDto {
   createdAt: string;
 }
 
-export class CustomerNotePageDto extends PageDto {
+export class CustomerNotePageDto extends PageResponseDto {
   @ApiProperty({ type: [CustomerNoteDto] })
   items: CustomerNoteDto[];
 }

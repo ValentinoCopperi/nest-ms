@@ -22,6 +22,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { GatewayErrorDto } from '../common/dtos/gateway-error.dto';
+import { PaginationDto } from '../common/dtos/pagination.dto';
 import { withRpcTimeout } from '../common/exceptions/with-rpc-timeout';
 import { NATS_SERVERS } from '../config/services';
 import {
@@ -30,7 +31,6 @@ import {
   CustomerNoteDto,
   CustomerNotePageDto,
   CustomerPageDto,
-  CustomerPaginationDto,
   CustomerResponseDto,
   CustomerStatsDto,
   ListCustomersDto,
@@ -125,7 +125,7 @@ export class CustomersController {
   @ApiNotFoundResponse({ type: GatewayErrorDto })
   notes(
     @Param('id', new ParseUUIDPipe({ version: '4' })) customerId: string,
-    @Query() pagination: CustomerPaginationDto,
+    @Query() pagination: PaginationDto,
   ) {
     return this.nats
       .send<CustomerNotePageDto>('customers.notes.list.v1', {

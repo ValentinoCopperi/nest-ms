@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { PageResponseDto } from '../../common/dtos/page-response.dto';
 import { OrderStatus } from '../enum/order-status.enum';
 
 class OrderItemResponseDto {
@@ -54,4 +55,9 @@ export class OrderResponseDto {
 
   @ApiProperty({ type: [OrderItemResponseDto] })
   orderItem: OrderItemResponseDto[];
+}
+
+export class OrderPageDto extends PageResponseDto {
+  @ApiProperty({ type: [OrderResponseDto] })
+  items: OrderResponseDto[];
 }

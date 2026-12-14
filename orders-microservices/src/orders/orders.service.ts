@@ -96,16 +96,47 @@ export class OrdersService {
     }
   }
 
-  async findAll(filterOrderDto: FilterOrderDto) {
-    const { limit = 10, page = 1, status } = filterOrderDto;
+  async findAll({
+    limit = 10,
+    page = 1,
+    status,
+    customerId,
+    paid,
+    createdFrom,
+    createdTo,
+    sortBy = 'createdAt',
+    sortOrder = 'desc',
+  }: FilterOrderDto) {
+    if (createdFrom && createdTo && createdFrom > createdTo) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'createdFrom must be earlier than or equal to createdTo',
+      });
+    }
+
     const orders = await this.prisma.order.findMany({
       skip: (page - 1) * limit,
-      take: limit,
-      where: { status },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      where: {
+        status,
+        customerId: customerId?.toLowerCase(),
+        paid,
+        createdAt: {
+          gte: createdFrom
+            ? new Date(`${createdFrom}T00:00:00.000Z`)
+            : undefined,
+          lte: createdTo ? new Date(`${createdTo}T23:59:59.999Z`) : undefined,
+        },
+      },
+      orderBy: [{ [sortBy]: sortOrder }, { id: sortOrder }],
       include: { orderItem: true },
     });
-    return orders.map(orderResponse);
+    return {
+      items: orders.slice(0, limit).map(orderResponse),
+      page,
+      limit,
+      hasMore: orders.length > limit,
+    };
   }
 
   async findOne(id: string) {

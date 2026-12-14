@@ -32,6 +32,7 @@ import { NATS_SERVERS } from 'src/config/services';
 import { CreateProductDto } from './dto/create-product.dto';
 import { FilterProductsDto } from './dto/filter-products.dto';
 import {
+  ProductPageDto,
   ProductResponseDto,
   ProductsHealthResponseDto,
 } from './dto/product-response.dto';
@@ -80,18 +81,19 @@ export class ProductsController {
   @Get()
   @ApiOperation({
     summary: 'Listar productos',
-    description: 'Devuelve una página ordenada por ID ascendente.',
+    description:
+      'Por defecto ordena por ID ascendente. Admite búsqueda y filtros de disponibilidad y precio.',
   })
-  @ApiOkResponse({ type: [ProductResponseDto] })
+  @ApiOkResponse({ type: ProductPageDto })
   @ApiBadRequestResponse({
-    description: 'Paginación inválida.',
+    description: 'Paginación, filtros u ordenamiento inválidos.',
     type: GatewayErrorDto,
   })
   @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
   @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   getProducts(@Query() filters: FilterProductsDto) {
     return this.productsClient
-      .send('findAllProducts', filters)
+      .send<ProductPageDto>('findAllProducts', filters)
       .pipe(withRpcTimeout('Products', { retryRead: true }));
   }
 

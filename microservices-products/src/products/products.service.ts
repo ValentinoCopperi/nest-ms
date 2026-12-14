@@ -35,14 +35,50 @@ export class ProductsService {
     }
   }
 
-  async findAll({ limit = 10, page = 1, active }: FilterProductsDto) {
+  async findAll({
+    limit = 10,
+    page = 1,
+    active,
+    search,
+    minPrice,
+    maxPrice,
+    sortBy = 'id',
+    sortOrder = 'asc',
+  }: FilterProductsDto) {
+    if (
+      minPrice !== undefined &&
+      maxPrice !== undefined &&
+      minPrice > maxPrice
+    ) {
+      throw new RpcException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'minPrice must be less than or equal to maxPrice',
+      });
+    }
+
+    // Prisma implements contains with LIKE. Escape its wildcard characters.
+    const term = search?.replace(/[\\%_]/g, '\\$&');
     const products = await this.prisma.product.findMany({
       skip: (page - 1) * limit,
-      take: limit,
-      where: { active },
-      orderBy: { id: 'asc' },
+      take: limit + 1,
+      where: {
+        active,
+        price: { gte: minPrice, lte: maxPrice },
+        OR: term
+          ? [{ slug: { contains: term } }, { name: { contains: term } }]
+          : undefined,
+      },
+      orderBy:
+        sortBy === 'id'
+          ? { id: sortOrder }
+          : [{ [sortBy]: sortOrder }, { id: sortOrder }],
     });
-    return products.map(productResponse);
+    return {
+      items: products.slice(0, limit).map(productResponse),
+      page,
+      limit,
+      hasMore: products.length > limit,
+    };
   }
 
   async findOne(q: string) {

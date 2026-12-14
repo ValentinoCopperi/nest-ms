@@ -17,9 +17,23 @@ Cada microservicio utiliza su propia base MySQL mediante Prisma.
 | Actualizar orden | `PUT /api/orders/:uuid` |
 | Eliminar orden | `DELETE /api/orders/:uuid` |
 
-Los listados devuelven arreglos. `page` y `limit` deben ser enteros positivos.
-El filtro `status` es opcional y acepta `PENDING`, `DELIVERED`, `CANCELLED` o `PAID`.
-Las órdenes incluyen sus ítems en `orderItem`.
+Los listados de Products y Orders devuelven `{ "items": [], "page": 1,
+"limit": 10, "hasMore": false }`. `page` acepta de 1 a 10.000 y `limit` de
+1 a 100. `hasMore` indica si hay otra página con los mismos filtros.
+
+| Listado | Filtros opcionales | Ordenamiento |
+| --- | --- | --- |
+| Products | `active`, `search` (nombre o slug), `minPrice`, `maxPrice` | `sortBy=id\|slug\|price\|createdAt`, `sortOrder=asc\|desc`. Por defecto, ID ascendente. |
+| Orders | `status`, `customerId`, `paid`, `createdFrom`, `createdTo` | `sortBy=createdAt\|updatedAt\|totalAmount\|totalItems`, `sortOrder=asc\|desc`. Por defecto, creación descendente. |
+
+Las fechas usan `YYYY-MM-DD` y ambos días del rango se incluyen en UTC.
+`status` acepta `PENDING`, `DELIVERED`, `CANCELLED` o `PAID`. Cada orden
+en `items` incluye sus ítems en `orderItem`.
+
+```text
+GET /api/products?page=2&limit=10&active=true&search=remera&minPrice=50&sortBy=price
+GET /api/orders?status=PENDING&paid=false&createdFrom=2026-12-01&sortBy=totalAmount&sortOrder=asc
+```
 
 Para crear un producto:
 
