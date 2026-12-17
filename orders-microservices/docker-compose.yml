@@ -4,10 +4,10 @@ services:
     container_name: orders
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: rootpassword
-      MYSQL_DATABASE: orders_db
-      MYSQL_USER: valentino
-      MYSQL_PASSWORD: valentino
+      MYSQL_ROOT_PASSWORD: ${ORDERS_DB_ROOT_PASSWORD:?Set ORDERS_DB_ROOT_PASSWORD in .env.dev}
+      MYSQL_DATABASE: ${ORDERS_DB_NAME:?Set ORDERS_DB_NAME in .env.dev}
+      MYSQL_USER: ${ORDERS_DB_USER:?Set ORDERS_DB_USER in .env.dev}
+      MYSQL_PASSWORD: ${ORDERS_DB_PASSWORD:?Set ORDERS_DB_PASSWORD in .env.dev}
     ports:
       - "3307:3306"
     volumes:

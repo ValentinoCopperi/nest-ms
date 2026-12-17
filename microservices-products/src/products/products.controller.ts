@@ -14,7 +14,7 @@ import {
 } from '@nestjs/microservices';
 import type { MsgHdrs } from 'nats';
 import { ProductsService } from './products.service';
-import { CreateProductDto } from './dto/create-product.dto';
+import { CreateProductRequestDto } from './dto/create-product-request.dto';
 import { ProductIdDto, UpdateProductDto } from './dto/update-product.dto';
 import { FilterProductsDto } from './dto/filter-products.dto';
 import { ValidateProductsDto } from './dto/validate-products.dto';
@@ -41,7 +41,7 @@ export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @MessagePattern('createProduct')
-  create(@Payload() createProductDto: CreateProductDto) {
+  create(@Payload() createProductDto: CreateProductRequestDto) {
     return this.productsService.create(createProductDto);
   }
 

@@ -1,0 +1,9 @@
+services:
+  products-ms:
+    volumes:
+      - type: bind
+        source: ${PRODUCTS_AWS_CONFIG_DIR:-${HOME}/.aws}
+        target: /root/.aws
+        read_only: true
+        bind:
+          create_host_path: false

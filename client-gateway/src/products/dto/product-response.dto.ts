@@ -1,4 +1,4 @@
-import { ApiProperty, PickType } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 import { PageResponseDto } from '../../common/dtos/page-response.dto';
 import { CreateProductDto } from './create-product.dto';
 
@@ -37,7 +37,41 @@ export class ProductsHealthResponseDto {
   timestap: string;
 }
 
+export class ProductImageResponseDto {
+  @ApiProperty({ type: 'string', format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ example: 'image/png' })
+  contentType: string;
+
+  @ApiProperty({ type: 'integer' })
+  sizeBytes: number;
+
+  @ApiProperty({ type: 'integer' })
+  position: number;
+
+  @ApiProperty({
+    type: 'string',
+    format: 'uri',
+    description: 'URL firmada que vence en cinco minutos.',
+  })
+  url: string;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    format: 'uri',
+    description:
+      'URL firmada de la miniatura WebP cuando está disponible. Vence en cinco minutos.',
+  })
+  thumbnailUrl?: string;
+}
+
+export class ProductWithImagesResponseDto extends ProductResponseDto {
+  @ApiProperty({ type: [ProductImageResponseDto] })
+  images: ProductImageResponseDto[];
+}
+
 export class ProductPageDto extends PageResponseDto {
-  @ApiProperty({ type: [ProductResponseDto] })
-  items: ProductResponseDto[];
+  @ApiProperty({ type: [ProductWithImagesResponseDto] })
+  items: ProductWithImagesResponseDto[];
 }

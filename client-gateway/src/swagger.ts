@@ -15,7 +15,25 @@ export function setupSwagger(app: INestApplication) {
   SwaggerModule.setup(
     'docs',
     app,
-    () => SwaggerModule.createDocument(app, config),
+    () => {
+      const document = SwaggerModule.createDocument(app, config);
+      const body = document.paths['/api/products']?.post?.requestBody;
+      if (body && 'content' in body) {
+        const form = body.content['multipart/form-data'];
+        if (form?.schema) {
+          form.schema = {
+            allOf: [
+              form.schema,
+              {
+                type: 'object',
+                properties: { image: { type: 'string', format: 'binary' } },
+              },
+            ],
+          };
+        }
+      }
+      return document;
+    },
     { useGlobalPrefix: true },
   );
 }

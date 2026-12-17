@@ -1,10 +1,20 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
-import { CreateProductDto } from './dto/create-product.dto';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { CreateProductRequestDto } from './dto/create-product-request.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { FilterProductsDto } from './dto/filter-products.dto';
 import { RpcException } from '@nestjs/microservices';
 import { Prisma, type Product } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { S3Service } from '../s3/s3.service';
+import { prepareProductImage } from './product-image';
+
+const productImages = {
+  orderBy: [{ position: 'asc' }, { id: 'asc' }],
+} satisfies Prisma.Product$imagesArgs;
+
+type ProductWithImages = Prisma.ProductGetPayload<{
+  include: { images: true };
+}>;
 
 function productResponse(product: Product) {
   return {
@@ -16,23 +26,55 @@ function productResponse(product: Product) {
 
 @Injectable()
 export class ProductsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(ProductsService.name);
 
-  async create({ slug, name, description, price, active }: CreateProductDto) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly s3: S3Service,
+  ) {}
+
+  async create({
+    slug,
+    name,
+    description,
+    price,
+    active,
+    imageBase64,
+  }: CreateProductRequestDto) {
+    const amount = this.decimalPrice(price);
+    const image =
+      imageBase64 === undefined ? undefined : prepareProductImage(imageBase64);
+    if (image) {
+      await this.s3.putObject(
+        image.record.objectKey,
+        image.body,
+        image.record.contentType,
+      );
+    }
+
+    let product: ProductWithImages;
     try {
-      const product = await this.prisma.product.create({
+      product = await this.prisma.product.create({
         data: {
           slug,
           name: name?.trim() ?? slug,
           description,
-          price: this.decimalPrice(price),
+          price: amount,
           active,
+          images: image ? { create: image.record } : undefined,
         },
+        include: { images: productImages },
       });
-      return productResponse(product);
     } catch (error: unknown) {
+      if (image) {
+        await this.cleanUnattachedImage(
+          image.record.id,
+          image.record.objectKey,
+        );
+      }
       this.handleWriteError(error, { slug });
     }
+    return this.productWithImagesResponse(product);
   }
 
   async findAll({
@@ -72,9 +114,18 @@ export class ProductsService {
         sortBy === 'id'
           ? { id: sortOrder }
           : [{ [sortBy]: sortOrder }, { id: sortOrder }],
+      include: { images: productImages },
     });
     return {
-      items: products.slice(0, limit).map(productResponse),
+      items: await Promise.all(
+        products
+          .slice(0, limit)
+          .map((product) =>
+            this.productWithImagesResponse(product, {
+              includeThumbnails: true,
+            }),
+          ),
+      ),
       page,
       limit,
       hasMore: products.length > limit,
@@ -89,6 +140,7 @@ export class ProductsService {
         ? null
         : await this.prisma.product.findUnique({
             where: isNumericId ? { id } : { slug: q },
+            include: { images: productImages },
           });
 
     if (!product) {
@@ -98,7 +150,7 @@ export class ProductsService {
       });
     }
 
-    return productResponse(product);
+    return this.productWithImagesResponse(product, { includeThumbnails: true });
   }
 
   async update(
@@ -132,12 +184,73 @@ export class ProductsService {
 
   async remove(id: number) {
     try {
-      return await this.prisma.product.delete({
+      const [images, product] = await this.prisma.$transaction([
+        this.prisma.productImage.findMany({
+          where: { productId: id },
+          select: { objectKey: true },
+        }),
+        this.prisma.product.delete({
+          where: { id },
+          select: { id: true },
+        }),
+      ]);
+      await Promise.all(
+        images.map(({ objectKey }) => this.deleteImage(objectKey)),
+      );
+      return product;
+    } catch (error: unknown) {
+      this.handleWriteError(error, { id });
+    }
+  }
+
+  private async productWithImagesResponse(
+    { images, ...product }: ProductWithImages,
+    { includeThumbnails = false } = {},
+  ) {
+    return {
+      ...productResponse(product),
+      images: await Promise.all(
+        images.map(
+          async ({ id, objectKey, contentType, sizeBytes, position }) => {
+            const [url, thumbnailUrl] = await Promise.all([
+              this.s3.downloadUrl(objectKey),
+              includeThumbnails
+                ? this.s3.thumbnailDownloadUrl(`productos/${id}/thumb-320.webp`)
+                : undefined,
+            ]);
+            return {
+              id,
+              contentType,
+              sizeBytes,
+              position,
+              url,
+              ...(thumbnailUrl ? { thumbnailUrl } : {}),
+            };
+          },
+        ),
+      ),
+    };
+  }
+
+  private async cleanUnattachedImage(id: string, objectKey: string) {
+    try {
+      const persisted = await this.prisma.productImage.findUnique({
         where: { id },
         select: { id: true },
       });
-    } catch (error: unknown) {
-      this.handleWriteError(error, { id });
+      if (!persisted) {
+        await this.deleteImage(objectKey);
+      }
+    } catch {
+      this.logger.warn(`Could not verify whether image ${id} was saved`);
+    }
+  }
+
+  private async deleteImage(objectKey: string) {
+    try {
+      await this.s3.deleteObject(objectKey);
+    } catch {
+      this.logger.warn(`Could not delete product image ${objectKey}`);
     }
   }
 

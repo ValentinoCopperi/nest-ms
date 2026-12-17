@@ -1,13 +1,15 @@
 import { RpcException } from '@nestjs/microservices';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import type { S3Service } from '../s3/s3.service';
 import { ProductsService } from './products.service';
 
 describe('Product validation', () => {
   const findMany = jest.fn();
-  const service = new ProductsService({
-    product: { findMany },
-  } as unknown as PrismaService);
+  const service = new ProductsService(
+    { product: { findMany } } as unknown as PrismaService,
+    {} as S3Service,
+  );
 
   beforeEach(() => jest.resetAllMocks());
 
@@ -57,11 +59,53 @@ describe('Product validation', () => {
 describe('Product writes', () => {
   const update = jest.fn();
   const remove = jest.fn();
-  const service = new ProductsService({
-    product: { update, delete: remove },
-  } as unknown as PrismaService);
+  const create = jest.fn();
+  const findImage = jest.fn();
+  const putObject = jest.fn();
+  const deleteObject = jest.fn();
+  const service = new ProductsService(
+    {
+      product: { create, update, delete: remove },
+      productImage: {
+        findMany: () => Promise.resolve([]),
+        findUnique: findImage,
+      },
+      $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
+    } as unknown as PrismaService,
+    { putObject, deleteObject } as unknown as S3Service,
+  );
 
   beforeEach(() => jest.resetAllMocks());
+
+  it('cleans an uploaded image if a duplicate slug prevents the insert', async () => {
+    create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+    findImage.mockResolvedValue(null);
+    const image = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2sAAAAASUVORK5CYII=',
+      'base64',
+    );
+
+    await expect(
+      service.create({
+        slug: 'existing',
+        price: 50,
+        imageBase64: image.toString('base64'),
+      }),
+    ).rejects.toMatchObject({
+      error: expect.objectContaining({ statusCode: 409 }),
+    });
+    expect(putObject).toHaveBeenCalledWith(
+      expect.stringMatching(/^productos\/.+\/original\.png$/),
+      image,
+      'image/png',
+    );
+    expect(deleteObject).toHaveBeenCalledWith(putObject.mock.calls[0][0]);
+  });
 
   it('rejects prices that MySQL would round when persisting', async () => {
     const error: unknown = await service

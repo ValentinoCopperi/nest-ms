@@ -117,6 +117,58 @@ docker compose --env-file .env.dev exec -T customers-db \
 docker compose --env-file .env.dev up -d --build customers-ms client-gateway
 ```
 
+## Imágenes de productos en S3
+
+`POST /api/products` acepta JSON y también un formulario con el campo opcional
+`image`. Los formatos admitidos son JPEG, PNG y WebP de hasta 700 KiB.
+
+```bash
+curl -X POST http://localhost:3000/api/products \
+  -F 'slug=remera-azul' \
+  -F 'price=150.25' \
+  -F 'image=@foto.jpg'
+```
+
+Products guarda el original en S3 y su referencia en MySQL. Tanto la creación
+como `GET /api/products/:id` y el listado devuelven `images`. Cada imagen
+incluye `url`, que vence a los cinco minutos. Una nueva consulta genera otra
+URL. Para un producto sin fotos, `images` es un arreglo vacío.
+
+Configurá `AWS_REGION` y `PRODUCT_IMAGES_ORIGINALS_BUCKET` en el entorno de
+Products. Si usás Docker Compose con un perfil local, definí `AWS_PROFILE` en
+`.env.dev` y usá el archivo adicional que monta la configuración de AWS en
+modo de solo lectura.
+
+```bash
+docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.aws.yml up -d --build
+docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.aws.yml exec products-ms npm run prisma:migrate:deploy
+```
+
+El paso de Prisma agrega la tabla `ProductImage`. Para bases de desarrollo
+administradas con `db push`, seguí el procedimiento de la sección Desarrollo.
+
+### Miniaturas con Lambda
+
+Desde la raíz del repo, generá el ZIP para Node.js 22 ARM64 y revisá el plan.
+El paquete local se guarda en `lambdas/product-thumbnail/build/thumbnail.zip`.
+Volvé a empaquetarlo cuando cambies el handler o sus dependencias.
+
+```bash
+./lambdas/product-thumbnail/package.sh
+terraform -chdir=terraform plan -out=thumbnails.tfplan
+```
+
+Una vez aplicado el plan, creá un producto con una foto. S3 invoca la función
+al crear el original bajo `productos/`. La Lambda guarda
+`productos/<imageId>/thumb-320.webp` en el bucket que devuelve
+`terraform -chdir=terraform output -raw thumbnails_bucket_name`. Buscá ese
+`imageId` en CloudWatch en el grupo `/aws/lambda/nest-ms-product-thumbnail`.
+
+Configurá ese bucket en `PRODUCT_IMAGES_THUMBNAILS_BUCKET` en Products. El
+listado y el detalle agregan `thumbnailUrl` cuando la miniatura ya existe.
+La URL firmada del original sigue disponible en `url`. Ambas URLs vencen a
+los cinco minutos.
+
 ## Tiempos de espera y reintentos
 
 Las consultas y la validación del catálogo tienen hasta 2 segundos por intento.
@@ -126,7 +178,8 @@ que Orders hace antes de guardar una orden. Los errores de negocio, como un
 producto inexistente, se devuelven en el primer intento.
 
 Las escrituras se envían una vez. El gateway espera hasta 5 segundos para
-escrituras de productos, 15 segundos para crear o actualizar órdenes y 8
+escrituras de productos, 15 segundos para crear un producto con imagen o para
+crear o actualizar órdenes y 8
 segundos para eliminarlas. Un plazo agotado devuelve `504`. Si NATS o el
 servicio requerido no está disponible, el gateway devuelve `503`. Si se agota
 el plazo de una escritura, su resultado puede haber quedado guardado en el servicio.
@@ -165,12 +218,25 @@ validación, Orders indica que falló al calcular los ítems y el Gateway devuel
 
 ## Desarrollo
 
-Con Docker Desktop iniciado y `.env.dev` configurado:
+Si estás en un checkout nuevo, copiá la plantilla y configurá tus valores locales.
+
+```bash
+cp .env.dev.example .env.dev
+```
+
+Con Docker Desktop iniciado, levantá los servicios y aplicá las migraciones.
 
 ```bash
 docker compose --env-file .env.dev up -d --build
 docker compose --env-file .env.dev exec products-ms npm run prisma:migrate:deploy
 docker compose --env-file .env.dev exec orders-ms npm run prisma:migrate:deploy
+```
+
+Para levantar solo el MySQL de Orders con su Compose independiente, ejecutá
+este comando desde la raíz.
+
+```bash
+docker compose --env-file .env.dev -f orders-microservices/docker-compose.yml up -d
 ```
 
 Si tus bases locales ya se administran con `db push`, sincronízalas desde los

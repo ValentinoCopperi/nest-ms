@@ -10,12 +10,16 @@ import {
   Post,
   Put,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
+  ApiConsumes,
   ApiCreatedResponse,
   ApiGatewayTimeoutResponse,
   ApiNoContentResponse,
@@ -23,6 +27,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiPayloadTooLargeResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -35,9 +40,11 @@ import {
   ProductPageDto,
   ProductResponseDto,
   ProductsHealthResponseDto,
+  ProductWithImagesResponseDto,
 } from './dto/product-response.dto';
 import { ProductIdDto, UpdateProductDto } from './dto/update-product.dto';
 import { ValidateProductsDto } from './dto/validate-products.dto';
+import { ProductFormInterceptor } from './product-form.interceptor';
 
 @ApiTags('Products')
 @Controller('products')
@@ -47,8 +54,13 @@ export class ProductsController {
   ) {}
 
   @Post()
-  @ApiOperation({ summary: 'Crear un producto' })
-  @ApiCreatedResponse({ type: ProductResponseDto })
+  @UseInterceptors(
+    FileInterceptor('image', { limits: { fileSize: 700 * 1024, fields: 5 } }),
+    ProductFormInterceptor,
+  )
+  @ApiOperation({ summary: 'Crear un producto con una imagen opcional' })
+  @ApiConsumes('application/json', 'multipart/form-data')
+  @ApiCreatedResponse({ type: ProductWithImagesResponseDto })
   @ApiBadRequestResponse({
     description: 'Datos del producto inválidos.',
     type: GatewayErrorDto,
@@ -57,12 +69,22 @@ export class ProductsController {
     description: 'El slug ya existe.',
     type: GatewayErrorDto,
   })
+  @ApiPayloadTooLargeResponse({
+    description: 'La imagen supera los 700 KiB.',
+    type: GatewayErrorDto,
+  })
   @ApiGatewayTimeoutResponse({ type: GatewayErrorDto })
   @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
-  createProduct(@Body() createProductDto: CreateProductDto) {
+  createProduct(
+    @Body() createProductDto: CreateProductDto,
+    @UploadedFile() image?: { buffer: Buffer },
+  ) {
+    const payload = image
+      ? { ...createProductDto, imageBase64: image.buffer.toString('base64') }
+      : createProductDto;
     return this.productsClient
-      .send('createProduct', createProductDto)
-      .pipe(withRpcTimeout('Products'));
+      .send<ProductWithImagesResponseDto>('createProduct', payload)
+      .pipe(withRpcTimeout('Products', { timeoutMs: image ? 15_000 : 5_000 }));
   }
 
   @Get('health')
@@ -126,7 +148,7 @@ export class ProductsController {
       'ID o slug del producto. Un valor compuesto solo por dígitos se interpreta como ID.',
     example: 'remera-nike',
   })
-  @ApiOkResponse({ type: ProductResponseDto })
+  @ApiOkResponse({ type: ProductWithImagesResponseDto })
   @ApiNotFoundResponse({
     description: 'Producto inexistente.',
     type: GatewayErrorDto,
@@ -135,7 +157,7 @@ export class ProductsController {
   @ApiServiceUnavailableResponse({ type: GatewayErrorDto })
   async getProductById(@Param('id') q: string) {
     return this.productsClient
-      .send('findOneProduct', { q })
+      .send<ProductWithImagesResponseDto>('findOneProduct', { q })
       .pipe(withRpcTimeout('Products', { retryRead: true }));
   }
 

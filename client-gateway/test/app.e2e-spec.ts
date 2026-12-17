@@ -83,6 +83,21 @@ describe('Gateway OpenAPI', () => {
       .expect(200)
       .expect('Content-Type', /json/);
     const spec = response.body as OpenAPIObject;
+    expect(spec.paths['/api/products'].post?.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/CreateProductDto' },
+        },
+        'multipart/form-data': {
+          schema: {
+            allOf: [
+              { $ref: '#/components/schemas/CreateProductDto' },
+              { properties: { image: { type: 'string', format: 'binary' } } },
+            ],
+          },
+        },
+      },
+    });
 
     const operations = Object.fromEntries(
       Object.entries(spec.paths).map(([path, methods]) => [
@@ -263,6 +278,34 @@ describe('Gateway OpenAPI', () => {
       .expect(200, products);
 
     expect(attempt).toHaveBeenCalledTimes(2);
+  });
+
+  it('accepts an optional multipart image and converts form numbers and booleans', async () => {
+    const server = app.getHttpServer();
+    const image = Buffer.from([0, 1, 2, 3]);
+    send.mockReturnValueOnce(of({ id: 1, images: [] }));
+
+    await request(server)
+      .post('/api/products')
+      .field('slug', 'product-with-image')
+      .field('price', '10.25')
+      .field('active', 'false')
+      .attach('image', image, {
+        filename: 'fixture.png',
+        contentType: 'image/png',
+      })
+      .expect(201, { id: 1, images: [] });
+    expect(send).toHaveBeenLastCalledWith('createProduct', {
+      slug: 'product-with-image',
+      price: 10.25,
+      active: false,
+      imageBase64: image.toString('base64'),
+    });
+
+    await request(server)
+      .post('/api/products')
+      .send({ slug: 'numeric-string', price: '10.25' })
+      .expect(400);
   });
 
   it('passes numeric and boolean list filters to the microservices', async () => {

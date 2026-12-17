@@ -1,7 +1,8 @@
 dist/
 *.tsbuildinfo
 node_modules/
-.env
+**/*.env
+**/.env.*
 mysql_data/
 *.sock
 .git/

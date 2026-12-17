@@ -1,11 +1,11 @@
 variable "aws_profile" {
-  description = "Perfil de AWS que administra los repositorios. Una cadena vacía usa la cadena de credenciales del proveedor."
+  description = "Perfil opcional de AWS. Si se omite o se deja vacío, el proveedor usa su cadena de credenciales."
   type        = string
-  default     = "valentinocopperi-develop"
+  default     = null
 }
 
 variable "aws_region" {
-  description = "Región de AWS que aloja los repositorios ECR."
+  description = "Región de AWS de los recursos del proyecto."
   type        = string
   default     = "us-east-1"
 }

@@ -52,6 +52,10 @@ services:
       TSC_WATCHDIRECTORY: RecursiveDirectoryUsingDynamicPriorityPolling
       NATS_SERVERS: nats://nats-server:4222
       HEALTH_PORT: 3001
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_PROFILE: ${AWS_PROFILE:-}
+      PRODUCT_IMAGES_ORIGINALS_BUCKET: ${PRODUCT_IMAGES_ORIGINALS_BUCKET:-}
+      PRODUCT_IMAGES_THUMBNAILS_BUCKET: ${PRODUCT_IMAGES_THUMBNAILS_BUCKET:-}
       DATABASE_URL: mysql://${PRODUCTS_DB_USER}:${PRODUCTS_DB_PASSWORD}@products-db:3306/${PRODUCTS_DB_NAME}
     healthcheck: *microservice-healthcheck
     depends_on:
@@ -124,6 +128,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 15
+    ports:
+      - "3309:3306"
     networks:
       - app-microservices-nest
 
